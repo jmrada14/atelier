@@ -10,6 +10,10 @@ import {
 // Session duration: 7 days
 const SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
 // Sign up a new user
 export const signup = mutation({
   args: {
@@ -18,40 +22,43 @@ export const signup = mutation({
     name: v.string(),
   },
   handler: async (ctx, args) => {
+    const email = normalizeEmail(args.email);
+    const name = args.name.trim();
+
     // Validate email format
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(args.email)) {
+    if (!emailRegex.test(email)) {
       throw new Error("Invalid email format");
     }
 
     // Validate password length
-    if (args.password.length < 6) {
-      throw new Error("Password must be at least 6 characters");
+    if (args.password.length < 8) {
+      throw new Error("Password must be at least 8 characters");
     }
 
     // Validate name
-    if (args.name.trim().length < 1) {
+    if (name.length < 1) {
       throw new Error("Name is required");
     }
 
     // Check if email already exists
     const existing = await ctx.db
       .query("users")
-      .withIndex("by_email", (q) => q.eq("email", args.email.toLowerCase()))
+      .withIndex("by_email", (q) => q.eq("email", email))
       .first();
 
     if (existing) {
       throw new Error("Email already registered");
     }
 
-    // Hash password
+    // Hash password with PBKDF2-SHA256
     const passwordHash = await hashPassword(args.password);
 
     // Create user
     const userId = await ctx.db.insert("users", {
-      email: args.email.toLowerCase(),
+      email,
       passwordHash,
-      name: args.name.trim(),
+      name,
       createdAt: Date.now(),
     });
 
@@ -70,8 +77,8 @@ export const signup = mutation({
       sessionToken,
       user: {
         id: userId,
-        email: args.email.toLowerCase(),
-        name: args.name.trim(),
+        email,
+        name,
       },
     };
   },
@@ -84,9 +91,10 @@ export const login = mutation({
     password: v.string(),
   },
   handler: async (ctx, args) => {
+    const email = normalizeEmail(args.email);
     const user = await ctx.db
       .query("users")
-      .withIndex("by_email", (q) => q.eq("email", args.email.toLowerCase()))
+      .withIndex("by_email", (q) => q.eq("email", email))
       .first();
 
     if (!user) {
@@ -98,8 +106,12 @@ export const login = mutation({
       throw new Error("Invalid email or password");
     }
 
-    // Update last login
-    await ctx.db.patch(user._id, { lastLoginAt: Date.now() });
+    // Transparently upgrade legacy SHA-256 hashes to PBKDF2 on successful login
+    const updates: Record<string, unknown> = { lastLoginAt: Date.now() };
+    if (!user.passwordHash.startsWith("pbkdf2:")) {
+      updates.passwordHash = await hashPassword(args.password);
+    }
+    await ctx.db.patch(user._id, updates);
 
     // Create new session
     const sessionToken = generateSessionToken();
@@ -180,7 +192,7 @@ export const updateProfile = mutation({
         location: v.string(),
         careerStage: v.string(),
         themes: v.array(v.string()),
-        maxEntryFee: v.optional(v.number()),
+        maxEntryFee: v.optional(v.union(v.number(), v.null())),
         preferNoFee: v.boolean(),
       })
     ),
@@ -197,9 +209,16 @@ export const updateProfile = mutation({
     }
 
     const updates: Record<string, unknown> = {};
-    if (args.name !== undefined) updates.name = args.name.trim();
-    if (args.artistProfile !== undefined)
+    if (args.name !== undefined) {
+      const trimmed = args.name.trim();
+      if (trimmed.length < 1) {
+        throw new Error("Name is required");
+      }
+      updates.name = trimmed;
+    }
+    if (args.artistProfile !== undefined) {
       updates.artistProfile = args.artistProfile;
+    }
 
     await ctx.db.patch(session.userId, updates);
 
@@ -221,8 +240,8 @@ export const changePassword = mutation({
     newPassword: v.string(),
   },
   handler: async (ctx, args) => {
-    if (args.newPassword.length < 6) {
-      throw new Error("New password must be at least 6 characters");
+    if (args.newPassword.length < 8) {
+      throw new Error("New password must be at least 8 characters");
     }
 
     const tokenHash = await hashToken(args.sessionToken);

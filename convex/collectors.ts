@@ -1,13 +1,16 @@
-import { mutation, query } from "./_generated/server";
+import { mutation, query, type QueryCtx, type MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
 import { hashToken } from "./lib/crypto";
 
 // Helper to get user from session token
-async function getUserFromSession(ctx: any, sessionToken: string) {
+async function getUserFromSession(
+  ctx: QueryCtx | MutationCtx,
+  sessionToken: string
+) {
   const tokenHash = await hashToken(sessionToken);
   const session = await ctx.db
     .query("sessions")
-    .withIndex("by_token", (q: any) => q.eq("tokenHash", tokenHash))
+    .withIndex("by_token", (q) => q.eq("tokenHash", tokenHash))
     .first();
 
   if (!session || session.expiresAt < Date.now()) {
@@ -35,6 +38,10 @@ export const list = query({
       email: collector.email,
       phone: collector.phone,
       category: collector.category,
+      company: collector.company,
+      location: collector.location,
+      website: collector.website,
+      instagram: collector.instagram,
       notes: collector.notes,
       lastContactedAt: collector.lastContactedAt,
       createdAt: collector.createdAt,
@@ -50,6 +57,10 @@ export const create = mutation({
     email: v.optional(v.string()),
     phone: v.optional(v.string()),
     category: v.optional(v.string()),
+    company: v.optional(v.string()),
+    location: v.optional(v.string()),
+    website: v.optional(v.string()),
+    instagram: v.optional(v.string()),
     notes: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -62,6 +73,10 @@ export const create = mutation({
       email: args.email,
       phone: args.phone,
       category: args.category,
+      company: args.company,
+      location: args.location,
+      website: args.website,
+      instagram: args.instagram,
       notes: args.notes,
       createdAt: Date.now(),
     });
@@ -79,6 +94,10 @@ export const update = mutation({
     email: v.optional(v.string()),
     phone: v.optional(v.string()),
     category: v.optional(v.string()),
+    company: v.optional(v.string()),
+    location: v.optional(v.string()),
+    website: v.optional(v.string()),
+    instagram: v.optional(v.string()),
     notes: v.optional(v.string()),
     lastContactedAt: v.optional(v.number()),
   },
@@ -96,6 +115,10 @@ export const update = mutation({
     if (args.email !== undefined) updates.email = args.email;
     if (args.phone !== undefined) updates.phone = args.phone;
     if (args.category !== undefined) updates.category = args.category;
+    if (args.company !== undefined) updates.company = args.company;
+    if (args.location !== undefined) updates.location = args.location;
+    if (args.website !== undefined) updates.website = args.website;
+    if (args.instagram !== undefined) updates.instagram = args.instagram;
     if (args.notes !== undefined) updates.notes = args.notes;
     if (args.lastContactedAt !== undefined)
       updates.lastContactedAt = args.lastContactedAt;
@@ -158,6 +181,10 @@ export const batchImport = mutation({
         email: v.optional(v.string()),
         phone: v.optional(v.string()),
         category: v.optional(v.string()),
+        company: v.optional(v.string()),
+        location: v.optional(v.string()),
+        website: v.optional(v.string()),
+        instagram: v.optional(v.string()),
         notes: v.optional(v.string()),
         lastContactedAt: v.optional(v.number()),
       })
@@ -175,6 +202,10 @@ export const batchImport = mutation({
         email: collector.email,
         phone: collector.phone,
         category: collector.category,
+        company: collector.company,
+        location: collector.location,
+        website: collector.website,
+        instagram: collector.instagram,
         notes: collector.notes,
         lastContactedAt: collector.lastContactedAt,
         createdAt: Date.now(),

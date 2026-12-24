@@ -16,7 +16,7 @@ export default defineSchema({
         location: v.string(),
         careerStage: v.string(),
         themes: v.array(v.string()),
-        maxEntryFee: v.optional(v.number()),
+        maxEntryFee: v.optional(v.union(v.number(), v.null())),
         preferNoFee: v.boolean(),
       })
     ),
@@ -45,6 +45,12 @@ export default defineSchema({
     archived: v.boolean(),
     dimensions: v.optional(v.string()),
     notes: v.optional(v.string()),
+    // Additive production fields
+    status: v.optional(v.string()), // 'available', 'sold', 'reserved', 'consignment', 'exhibited'
+    edition: v.optional(v.string()),
+    soldPrice: v.optional(v.number()),
+    soldDate: v.optional(v.string()),
+    buyerName: v.optional(v.string()),
     createdAt: v.number(),
   })
     .index("by_user", ["userId"])
@@ -57,6 +63,9 @@ export default defineSchema({
     deadline: v.optional(v.string()),
     status: v.string(), // 'not-started', 'in-progress', 'completed'
     type: v.optional(v.string()), // 'commission', 'gallery', 'exploration'
+    medium: v.optional(v.string()),
+    dimensions: v.optional(v.string()),
+    updatedAt: v.optional(v.number()),
     createdAt: v.number(),
   })
     .index("by_user", ["userId"])
@@ -86,6 +95,10 @@ export default defineSchema({
     phone: v.optional(v.string()),
     notes: v.optional(v.string()),
     category: v.optional(v.string()), // 'collector', 'gallery', 'curator', 'press', 'other'
+    company: v.optional(v.string()),
+    location: v.optional(v.string()),
+    website: v.optional(v.string()),
+    instagram: v.optional(v.string()),
     createdAt: v.number(),
     lastContactedAt: v.optional(v.number()),
   })
@@ -99,6 +112,7 @@ export default defineSchema({
     description: v.optional(v.string()),
     dueDate: v.string(),
     collectorIds: v.array(v.string()), // Store as strings for flexibility
+    recurring: v.optional(v.string()), // 'none', 'monthly', 'quarterly', 'yearly'
     completed: v.boolean(),
     completedAt: v.optional(v.number()),
     createdAt: v.number(),
@@ -121,17 +135,26 @@ export default defineSchema({
   // User-specific saved call state (bookmarks, applications, notes)
   savedCallStates: defineTable({
     userId: v.id("users"),
-    callId: v.string(), // External call ID from curated list
+    callId: v.string(), // External call ID from curated list or custom call ID
     bookmarked: v.boolean(),
     applied: v.boolean(),
     hidden: v.boolean(),
     applicationStatus: v.optional(v.string()),
+    notes: v.optional(v.string()),
+    submissionDate: v.optional(v.string()),
     checklist: v.optional(
       v.array(
-        v.object({
-          item: v.string(),
-          completed: v.boolean(),
-        })
+        v.union(
+          v.object({
+            id: v.string(),
+            label: v.string(),
+            checked: v.boolean(),
+          }),
+          v.object({
+            item: v.string(),
+            completed: v.boolean(),
+          })
+        )
       )
     ),
   })
@@ -149,6 +172,8 @@ export default defineSchema({
     description: v.optional(v.string()),
     mediums: v.optional(v.array(v.string())),
     theme: v.optional(v.string()),
+    eligibility: v.optional(v.string()),
+    prizes: v.optional(v.string()),
     url: v.optional(v.string()),
     type: v.optional(v.string()), // 'exhibition', 'residency', 'grant', 'fellowship', 'commission'
     createdAt: v.number(),

@@ -1,13 +1,16 @@
-import { mutation, query } from "./_generated/server";
+import { mutation, query, type QueryCtx, type MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
 import { hashToken } from "./lib/crypto";
 
 // Helper to get user from session token
-async function getUserFromSession(ctx: any, sessionToken: string) {
+async function getUserFromSession(
+  ctx: QueryCtx | MutationCtx,
+  sessionToken: string
+) {
   const tokenHash = await hashToken(sessionToken);
   const session = await ctx.db
     .query("sessions")
-    .withIndex("by_token", (q: any) => q.eq("tokenHash", tokenHash))
+    .withIndex("by_token", (q) => q.eq("tokenHash", tokenHash))
     .first();
 
   if (!session || session.expiresAt < Date.now()) {
@@ -35,6 +38,7 @@ export const list = query({
       description: reminder.description,
       dueDate: reminder.dueDate,
       collectorIds: reminder.collectorIds,
+      recurring: reminder.recurring ?? "none",
       completed: reminder.completed,
       completedAt: reminder.completedAt,
       createdAt: reminder.createdAt,
@@ -50,6 +54,7 @@ export const create = mutation({
     description: v.optional(v.string()),
     dueDate: v.string(),
     collectorIds: v.optional(v.array(v.string())),
+    recurring: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const user = await getUserFromSession(ctx, args.sessionToken);
@@ -61,6 +66,7 @@ export const create = mutation({
       description: args.description,
       dueDate: args.dueDate,
       collectorIds: args.collectorIds || [],
+      recurring: args.recurring ?? "none",
       completed: false,
       createdAt: Date.now(),
     });
@@ -78,6 +84,7 @@ export const update = mutation({
     description: v.optional(v.string()),
     dueDate: v.optional(v.string()),
     collectorIds: v.optional(v.array(v.string())),
+    recurring: v.optional(v.string()),
     completed: v.optional(v.boolean()),
     completedAt: v.optional(v.number()),
   },
@@ -96,6 +103,7 @@ export const update = mutation({
     if (args.dueDate !== undefined) updates.dueDate = args.dueDate;
     if (args.collectorIds !== undefined)
       updates.collectorIds = args.collectorIds;
+    if (args.recurring !== undefined) updates.recurring = args.recurring;
     if (args.completed !== undefined) updates.completed = args.completed;
     if (args.completedAt !== undefined) updates.completedAt = args.completedAt;
 
@@ -160,6 +168,7 @@ export const batchImport = mutation({
         description: v.optional(v.string()),
         dueDate: v.optional(v.string()),
         collectorIds: v.optional(v.array(v.string())),
+        recurring: v.optional(v.string()),
         completed: v.optional(v.boolean()),
       })
     ),
@@ -174,8 +183,9 @@ export const batchImport = mutation({
         userId: user._id,
         title: reminder.title,
         description: reminder.description,
-        dueDate: reminder.dueDate || new Date().toISOString(),
+        dueDate: reminder.dueDate || new Date().toISOString().split("T")[0],
         collectorIds: reminder.collectorIds || [],
+        recurring: reminder.recurring ?? "none",
         completed: reminder.completed || false,
         createdAt: Date.now(),
       });

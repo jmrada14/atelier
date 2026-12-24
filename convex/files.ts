@@ -1,13 +1,16 @@
-import { mutation, query } from "./_generated/server";
+import { mutation, query, type QueryCtx, type MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
 import { hashToken } from "./lib/crypto";
 
 // Helper to get user from session token
-async function getUserFromSession(ctx: any, sessionToken: string) {
+async function getUserFromSession(
+  ctx: QueryCtx | MutationCtx,
+  sessionToken: string
+) {
   const tokenHash = await hashToken(sessionToken);
   const session = await ctx.db
     .query("sessions")
-    .withIndex("by_token", (q: any) => q.eq("tokenHash", tokenHash))
+    .withIndex("by_token", (q) => q.eq("tokenHash", tokenHash))
     .first();
 
   if (!session || session.expiresAt < Date.now()) {

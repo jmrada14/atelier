@@ -1,13 +1,16 @@
-import { mutation, query } from "./_generated/server";
+import { mutation, query, type QueryCtx, type MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
 import { hashToken } from "./lib/crypto";
 
 // Helper to get user from session token
-async function getUserFromSession(ctx: any, sessionToken: string) {
+async function getUserFromSession(
+  ctx: QueryCtx | MutationCtx,
+  sessionToken: string
+) {
   const tokenHash = await hashToken(sessionToken);
   const session = await ctx.db
     .query("sessions")
-    .withIndex("by_token", (q: any) => q.eq("tokenHash", tokenHash))
+    .withIndex("by_token", (q) => q.eq("tokenHash", tokenHash))
     .first();
 
   if (!session || session.expiresAt < Date.now()) {
@@ -17,7 +20,19 @@ async function getUserFromSession(ctx: any, sessionToken: string) {
   return await ctx.db.get(session.userId);
 }
 
-// Get saved call states for user (bookmarked, applied, hidden, etc.)
+const checklistItemValidator = v.union(
+  v.object({
+    id: v.string(),
+    label: v.string(),
+    checked: v.boolean(),
+  }),
+  v.object({
+    item: v.string(),
+    completed: v.boolean(),
+  })
+);
+
+// Get saved call states for user (bookmarked, applied, hidden, notes, checklist)
 export const getSavedStates = query({
   args: { sessionToken: v.string() },
   handler: async (ctx, args) => {
@@ -36,6 +51,8 @@ export const getSavedStates = query({
       hidden: state.hidden,
       applied: state.applied,
       applicationStatus: state.applicationStatus,
+      notes: state.notes,
+      submissionDate: state.submissionDate,
       checklist: state.checklist,
     }));
   },
@@ -65,6 +82,8 @@ export const getCustomCalls = query({
       entryFee: call.entryFee,
       mediums: call.mediums,
       theme: call.theme,
+      eligibility: call.eligibility,
+      prizes: call.prizes,
       createdAt: call.createdAt,
     }));
   },
@@ -89,7 +108,7 @@ export const updatePreferences = mutation({
     location: v.optional(v.string()),
     careerStage: v.optional(v.string()),
     themes: v.optional(v.array(v.string())),
-    maxEntryFee: v.optional(v.number()),
+    maxEntryFee: v.optional(v.union(v.number(), v.null())),
     preferNoFee: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
@@ -120,7 +139,7 @@ export const updatePreferences = mutation({
   },
 });
 
-// Save or update call state (bookmark, hide, apply, etc.)
+// Save or update call state (bookmark, hide, apply, notes, checklist)
 export const saveCallState = mutation({
   args: {
     sessionToken: v.string(),
@@ -129,26 +148,20 @@ export const saveCallState = mutation({
     hidden: v.optional(v.boolean()),
     applied: v.optional(v.boolean()),
     applicationStatus: v.optional(v.string()),
-    checklist: v.optional(
-      v.array(
-        v.object({
-          item: v.string(),
-          completed: v.boolean(),
-        })
-      )
-    ),
+    notes: v.optional(v.string()),
+    submissionDate: v.optional(v.string()),
+    checklist: v.optional(v.array(checklistItemValidator)),
   },
   handler: async (ctx, args) => {
     const user = await getUserFromSession(ctx, args.sessionToken);
     if (!user) throw new Error("Not authenticated");
 
-    // Find existing state for this call
-    const states = await ctx.db
+    const existing = await ctx.db
       .query("savedCallStates")
-      .withIndex("by_user", (q) => q.eq("userId", user._id))
-      .collect();
-
-    const existing = states.find((s) => s.callId === args.callId);
+      .withIndex("by_user_call", (q) =>
+        q.eq("userId", user._id).eq("callId", args.callId)
+      )
+      .first();
 
     if (existing) {
       const updates: Record<string, unknown> = {};
@@ -157,6 +170,9 @@ export const saveCallState = mutation({
       if (args.applied !== undefined) updates.applied = args.applied;
       if (args.applicationStatus !== undefined)
         updates.applicationStatus = args.applicationStatus;
+      if (args.notes !== undefined) updates.notes = args.notes;
+      if (args.submissionDate !== undefined)
+        updates.submissionDate = args.submissionDate;
       if (args.checklist !== undefined) updates.checklist = args.checklist;
 
       await ctx.db.patch(existing._id, updates);
@@ -169,6 +185,8 @@ export const saveCallState = mutation({
         hidden: args.hidden ?? false,
         applied: args.applied ?? false,
         applicationStatus: args.applicationStatus,
+        notes: args.notes,
+        submissionDate: args.submissionDate,
         checklist: args.checklist,
       });
       return { id: stateId };
@@ -190,6 +208,8 @@ export const createCustomCall = mutation({
     entryFee: v.optional(v.number()),
     mediums: v.optional(v.array(v.string())),
     theme: v.optional(v.string()),
+    eligibility: v.optional(v.string()),
+    prizes: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const user = await getUserFromSession(ctx, args.sessionToken);
@@ -207,6 +227,8 @@ export const createCustomCall = mutation({
       entryFee: args.entryFee,
       mediums: args.mediums,
       theme: args.theme,
+      eligibility: args.eligibility,
+      prizes: args.prizes,
       createdAt: Date.now(),
     });
 
@@ -229,6 +251,8 @@ export const updateCustomCall = mutation({
     entryFee: v.optional(v.number()),
     mediums: v.optional(v.array(v.string())),
     theme: v.optional(v.string()),
+    eligibility: v.optional(v.string()),
+    prizes: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const user = await getUserFromSession(ctx, args.sessionToken);
@@ -251,6 +275,8 @@ export const updateCustomCall = mutation({
     if (args.entryFee !== undefined) updates.entryFee = args.entryFee;
     if (args.mediums !== undefined) updates.mediums = args.mediums;
     if (args.theme !== undefined) updates.theme = args.theme;
+    if (args.eligibility !== undefined) updates.eligibility = args.eligibility;
+    if (args.prizes !== undefined) updates.prizes = args.prizes;
 
     await ctx.db.patch(args.id, updates);
 
