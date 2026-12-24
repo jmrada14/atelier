@@ -1,346 +1,409 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useMemo } from 'react'
 import { useQuery, useMutation } from 'convex/react'
+import { Search, LayoutGrid, List } from 'lucide-react'
 import { api } from '../../convex/_generated/api'
 import { useAuth } from '../context/AuthContext'
-import ArtCard from '../components/ArtCard'
-import LocationInput from '../components/LocationInput'
+import { useToast } from '../context/ToastContext'
+import { generateCSV, downloadCSV } from '../utils/csv'
+import ArtCard, { ARTWORK_STATUSES, formatArtworkPrice } from '../components/ArtCard'
+import ArtworkModal from '../components/ArtworkModal'
+import ArtworkDetailModal from '../components/ArtworkDetailModal'
+import ConfirmDialog from '../components/ConfirmDialog'
 
-function AddArtworkModal({ onSave, onClose, isSaving }) {
-  const [formData, setFormData] = useState({
-    title: '',
-    medium: '',
-    yearCompleted: new Date().getFullYear(),
-    price: 0,
-    location: 'Studio',
-    imageFile: null,
-    imagePreview: '',
-  })
-  const fileInputRef = useRef(null)
-
-  useEffect(() => {
-    const handleEscape = (e) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', handleEscape)
-    return () => window.removeEventListener('keydown', handleEscape)
-  }, [onClose])
-
-  const handleImageUpload = (e) => {
-    const file = e.target.files[0]
-    if (file) {
-      const previewUrl = URL.createObjectURL(file)
-      setFormData(prev => ({
-        ...prev,
-        imageFile: file,
-        imagePreview: previewUrl,
-      }))
-    }
-  }
-
-  const handleRemoveImage = () => {
-    if (formData.imagePreview) {
-      URL.revokeObjectURL(formData.imagePreview)
-    }
-    setFormData(prev => ({ ...prev, imageFile: null, imagePreview: '' }))
-  }
-
-  const handleSubmit = (e) => {
-    e.preventDefault()
-    onSave({
-      title: formData.title,
-      medium: formData.medium,
-      yearCompleted: formData.yearCompleted,
-      price: formData.price,
-      location: formData.location,
-      imageFile: formData.imageFile,
-    })
-  }
-
-  return (
-    <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal">
-        <header className="modal-header">
-          <h2 className="modal-title">Add New Artwork</h2>
-          <button className="modal-close" onClick={onClose}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
-        </header>
-
-        <form onSubmit={handleSubmit}>
-          <div className="form-group">
-            <label className="form-label">Artwork Image</label>
-            <div className="image-upload">
-              {formData.imagePreview ? (
-                <div className="image-upload__preview">
-                  <div className="image-upload__preview-item">
-                    <img src={formData.imagePreview} alt="Preview" />
-                    <button
-                      type="button"
-                      className="image-upload__remove"
-                      onClick={handleRemoveImage}
-                    >
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <line x1="18" y1="6" x2="6" y2="18" />
-                        <line x1="6" y1="6" x2="18" y2="18" />
-                      </svg>
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div
-                  className="image-upload__dropzone"
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                    <rect x="3" y="3" width="18" height="18" rx="2" />
-                    <circle cx="8.5" cy="8.5" r="1.5" />
-                    <polyline points="21 15 16 10 5 21" />
-                  </svg>
-                  <p className="image-upload__text">
-                    <strong>Click to upload</strong> or drag and drop
-                  </p>
-                </div>
-              )}
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleImageUpload}
-                style={{ display: 'none' }}
-              />
-            </div>
-          </div>
-
-          <div className="form-group">
-            <label className="form-label" htmlFor="title">Title</label>
-            <input
-              type="text"
-              id="title"
-              className="form-input"
-              value={formData.title}
-              onChange={(e) => setFormData(prev => ({ ...prev, title: e.target.value }))}
-              placeholder="Artwork title"
-              required
-            />
-          </div>
-
-          <div className="form-group">
-            <label className="form-label" htmlFor="medium">Medium</label>
-            <input
-              type="text"
-              id="medium"
-              className="form-input"
-              value={formData.medium}
-              onChange={(e) => setFormData(prev => ({ ...prev, medium: e.target.value }))}
-              placeholder="e.g., Oil on canvas, Watercolor, Mixed media"
-              required
-            />
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-md)' }}>
-            <div className="form-group">
-              <label className="form-label" htmlFor="yearCompleted">Year Completed</label>
-              <input
-                type="number"
-                id="yearCompleted"
-                className="form-input"
-                value={formData.yearCompleted}
-                onChange={(e) => setFormData(prev => ({ ...prev, yearCompleted: parseInt(e.target.value) }))}
-                min="1900"
-                max={new Date().getFullYear()}
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label" htmlFor="price">Price ($)</label>
-              <input
-                type="number"
-                id="price"
-                className="form-input"
-                value={formData.price === 0 ? '' : formData.price}
-                onChange={(e) => setFormData(prev => ({ ...prev, price: e.target.value === '' ? 0 : parseInt(e.target.value) || 0 }))}
-                min="0"
-                placeholder="0"
-              />
-            </div>
-          </div>
-
-          <div className="form-group">
-            <label className="form-label" htmlFor="location">Location</label>
-            <LocationInput
-              value={formData.location}
-              onChange={(value) => setFormData(prev => ({ ...prev, location: value }))}
-              placeholder="e.g., Studio, Gallery Downtown, Storage"
-            />
-          </div>
-
-          <div className="form-actions">
-            <button type="button" className="action-btn" onClick={onClose} disabled={isSaving}>
-              Cancel
-            </button>
-            <button type="submit" className="action-btn primary" disabled={isSaving}>
-              {isSaving ? 'Adding...' : 'Add to Inventory'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  )
-}
+const STATUS_FILTERS = [
+  { key: 'active', label: 'Active' },
+  { key: 'available', label: 'Available' },
+  { key: 'consignment', label: 'Consignment' },
+  { key: 'exhibited', label: 'Exhibited' },
+  { key: 'reserved', label: 'Reserved' },
+  { key: 'sold', label: 'Sold' },
+  { key: 'archived', label: 'Archived' },
+  { key: 'all', label: 'All' },
+]
 
 function Inventory() {
   const { sessionToken } = useAuth()
-  const [filter, setFilter] = useState('active')
-  const [showAddModal, setShowAddModal] = useState(false)
-  const [isSaving, setIsSaving] = useState(false)
+  const toast = useToast()
 
-  // Convex queries and mutations
-  const artworks = useQuery(
-    api.artworks.list,
-    sessionToken ? { sessionToken } : "skip"
-  ) || []
-
+  const artworks = useQuery(api.artworks.list, sessionToken ? { sessionToken } : 'skip') || []
   const createArtwork = useMutation(api.artworks.create)
   const updateArtwork = useMutation(api.artworks.update)
+  const removeArtwork = useMutation(api.artworks.remove)
   const generateUploadUrl = useMutation(api.files.generateUploadUrl)
 
-  const handleArchive = async (id) => {
-    const artwork = artworks.find(a => a.id === id)
-    if (!artwork) return
+  const [statusFilter, setStatusFilter] = useState('active')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [sortBy, setSortBy] = useState('newest')
+  const [viewMode, setViewMode] = useState('grid')
 
-    try {
-      await updateArtwork({
-        sessionToken,
-        id,
-        archived: !artwork.archived,
-      })
-    } catch (error) {
-      console.error('Failed to archive artwork:', error)
+  const [editingArtwork, setEditingArtwork] = useState(null)
+  const [showModal, setShowModal] = useState(false)
+  const [viewingArtwork, setViewingArtwork] = useState(null)
+  const [deletingArtwork, setDeletingArtwork] = useState(null)
+  const [isSaving, setIsSaving] = useState(false)
+
+  const summary = useMemo(() => {
+    const active = artworks.filter((a) => !a.archived)
+    const available = active.filter((a) => (a.status || 'available') === 'available')
+    const sold = artworks.filter((a) => a.status === 'sold')
+    return {
+      activeCount: active.length,
+      availableCount: available.length,
+      availableValue: available.reduce((sum, a) => sum + (a.price || 0), 0),
+      soldCount: sold.length,
+      soldRevenue: sold.reduce((sum, a) => sum + (a.soldPrice ?? a.price ?? 0), 0),
     }
-  }
+  }, [artworks])
 
-  const handleAddArtwork = async (artworkData) => {
+  const filteredArtworks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    const list = artworks.filter((art) => {
+      const status = art.status || 'available'
+      if (statusFilter === 'active' && art.archived) return false
+      else if (statusFilter === 'archived' && !art.archived) return false
+      else if (statusFilter !== 'all' && statusFilter !== 'active' && statusFilter !== 'archived') {
+        if (art.archived || status !== statusFilter) return false
+      }
+      if (!q) return true
+      return (
+        (art.title || '').toLowerCase().includes(q) ||
+        (art.medium || '').toLowerCase().includes(q) ||
+        (art.location || '').toLowerCase().includes(q) ||
+        (art.notes || '').toLowerCase().includes(q)
+      )
+    })
+
+    return [...list].sort((a, b) => {
+      if (sortBy === 'price-desc') return (b.price || 0) - (a.price || 0)
+      if (sortBy === 'price-asc') return (a.price || 0) - (b.price || 0)
+      if (sortBy === 'title') return (a.title || '').localeCompare(b.title || '')
+      return (b.createdAt || 0) - (a.createdAt || 0)
+    })
+  }, [artworks, statusFilter, searchQuery, sortBy])
+
+  const handleSaveArtwork = async (data) => {
     setIsSaving(true)
     try {
-      let storageId = undefined
-
-      // Upload image if provided
-      if (artworkData.imageFile) {
+      let storageId
+      if (data.imageFile) {
         const uploadUrl = await generateUploadUrl({ sessionToken })
-        const result = await fetch(uploadUrl, {
+        const res = await fetch(uploadUrl, {
           method: 'POST',
-          headers: { 'Content-Type': artworkData.imageFile.type },
-          body: artworkData.imageFile,
+          headers: { 'Content-Type': data.imageFile.type || 'application/octet-stream' },
+          body: data.imageFile,
         })
-
-        if (!result.ok) {
-          throw new Error('Failed to upload image')
-        }
-
-        const json = await result.json()
+        if (!res.ok) throw new Error('Image upload failed')
+        const json = await res.json()
         storageId = json.storageId
       }
 
-      await createArtwork({
+      const payload = {
         sessionToken,
-        title: artworkData.title,
-        medium: artworkData.medium,
-        yearCompleted: artworkData.yearCompleted,
-        price: artworkData.price,
-        location: artworkData.location,
-        storageId,
-      })
-      setShowAddModal(false)
-    } catch (error) {
-      console.error('Failed to add artwork:', error)
+        title: data.title,
+        medium: data.medium,
+        yearCompleted: data.yearCompleted,
+        dimensions: data.dimensions,
+        edition: data.edition,
+        status: data.status,
+        price: data.price,
+        soldPrice: data.soldPrice,
+        soldDate: data.soldDate,
+        buyerName: data.buyerName,
+        location: data.location,
+        notes: data.notes,
+        ...(storageId ? { storageId } : {}),
+      }
+
+      if (data.id) {
+        await updateArtwork({ ...payload, id: data.id })
+        toast.success('Artwork updated')
+      } else {
+        await createArtwork({ ...payload, archived: false })
+        toast.success('Artwork added')
+      }
+
+      setShowModal(false)
+      setEditingArtwork(null)
+    } catch {
+      toast.error('Could not save artwork')
     } finally {
       setIsSaving(false)
     }
   }
 
-  const filteredArtworks = artworks.filter((art) => {
-    if (filter === 'active') return !art.archived
-    if (filter === 'archived') return art.archived
-    return true
-  })
+  const handleArchive = async (artwork) => {
+    try {
+      await updateArtwork({ sessionToken, id: artwork.id, archived: !artwork.archived })
+      if (viewingArtwork?.id === artwork.id) {
+        setViewingArtwork((prev) => (prev ? { ...prev, archived: !prev.archived } : null))
+      }
+      toast.success(artwork.archived ? 'Restored' : 'Archived')
+    } catch {
+      toast.error('Could not update artwork')
+    }
+  }
 
-  const activeCount = artworks.filter((a) => !a.archived).length
-  const archivedCount = artworks.filter((a) => a.archived).length
+  const handleConfirmDelete = async () => {
+    if (!deletingArtwork) return
+    try {
+      await removeArtwork({ sessionToken, id: deletingArtwork.id })
+      toast.success('Artwork deleted')
+      setDeletingArtwork(null)
+    } catch {
+      toast.error('Could not delete artwork')
+    }
+  }
+
+  const handleExportCSV = () => {
+    const csv = generateCSV(
+      ['Title', 'Year', 'Medium', 'Dimensions', 'Edition', 'Status', 'Price', 'Sold Price', 'Sale Date', 'Collector', 'Location', 'Archived', 'Notes'],
+      filteredArtworks.map((a) => [
+        a.title,
+        a.yearCompleted ?? '',
+        a.medium,
+        a.dimensions ?? '',
+        a.edition ?? '',
+        a.status ?? 'available',
+        a.price ?? '',
+        a.soldPrice ?? '',
+        a.soldDate ?? '',
+        a.buyerName ?? '',
+        a.location ?? '',
+        a.archived ? 'Yes' : 'No',
+        a.notes ?? '',
+      ])
+    )
+    downloadCSV('atelier-inventory.csv', csv)
+    toast.success(`Exported ${filteredArtworks.length} works`)
+  }
 
   return (
-    <div className="inventory">
-      <header className="inventory__header">
-        <div className="inventory__header-left">
-          <h1>Art Inventory</h1>
-          <p className="inventory__subtitle">
-            Track and manage your completed artworks
-          </p>
+    <div>
+      <header className="page-header">
+        <h1 className="page-header__title">Art Inventory</h1>
+        <div className="page-header__actions">
+          {artworks.length > 0 && (
+            <button type="button" className="btn" onClick={handleExportCSV}>
+              Export CSV
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              setEditingArtwork(null)
+              setShowModal(true)
+            }}
+          >
+            Add artwork
+          </button>
         </div>
-        <button className="inventory__add-btn" onClick={() => setShowAddModal(true)}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <line x1="12" y1="5" x2="12" y2="19" />
-            <line x1="5" y1="12" x2="19" y2="12" />
-          </svg>
-          Add Artwork
-        </button>
       </header>
 
-      <div className="inventory__filters">
-        <button
-          className={`inventory__filter-btn ${filter === 'active' ? 'inventory__filter-btn--active' : ''}`}
-          onClick={() => setFilter('active')}
-        >
-          Active ({activeCount})
-        </button>
-        <button
-          className={`inventory__filter-btn ${filter === 'archived' ? 'inventory__filter-btn--active' : ''}`}
-          onClick={() => setFilter('archived')}
-        >
-          Archived ({archivedCount})
-        </button>
-        <button
-          className={`inventory__filter-btn ${filter === 'all' ? 'inventory__filter-btn--active' : ''}`}
-          onClick={() => setFilter('all')}
-        >
-          All ({artworks.length})
-        </button>
+      <section className="summary-bar" aria-label="Inventory summary">
+        <div className="summary-item">
+          <span className="summary-item__value">{summary.activeCount}</span>
+          <span className="summary-item__label">Active works</span>
+        </div>
+        <div className="summary-item">
+          <span className="summary-item__value">{summary.availableCount}</span>
+          <span className="summary-item__label">Available</span>
+        </div>
+        <div className="summary-item">
+          <span className="summary-item__value">${summary.availableValue.toLocaleString()}</span>
+          <span className="summary-item__label">Available value</span>
+        </div>
+        <div className="summary-item">
+          <span className="summary-item__value">{summary.soldCount}</span>
+          <span className="summary-item__label">${summary.soldRevenue.toLocaleString()} sold</span>
+        </div>
+      </section>
+
+      <div className="toolbar">
+        <div className="toolbar__group">
+          <select
+            className="toolbar__select"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            aria-label="Filter by status"
+          >
+            {STATUS_FILTERS.map((f) => (
+              <option key={f.key} value={f.key}>{f.label}</option>
+            ))}
+          </select>
+          <div className="search-field">
+            <Search size={14} className="search-field__icon" />
+            <input
+              type="search"
+              className="search-field__input"
+              placeholder="Search..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="toolbar__group">
+          <select
+            className="toolbar__select"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value)}
+            aria-label="Sort inventory"
+          >
+            <option value="newest">Newest</option>
+            <option value="price-desc">Price high–low</option>
+            <option value="price-asc">Price low–high</option>
+            <option value="title">Title A–Z</option>
+          </select>
+          <div className="view-switch" role="group" aria-label="View mode">
+            <button
+              type="button"
+              className={`view-switch__btn ${viewMode === 'grid' ? 'active' : ''}`}
+              onClick={() => setViewMode('grid')}
+              aria-label="Grid view"
+            >
+              <LayoutGrid size={14} />
+            </button>
+            <button
+              type="button"
+              className={`view-switch__btn ${viewMode === 'table' ? 'active' : ''}`}
+              onClick={() => setViewMode('table')}
+              aria-label="Table view"
+            >
+              <List size={14} />
+            </button>
+          </div>
+        </div>
       </div>
 
       {filteredArtworks.length === 0 ? (
-        <div className="inventory__empty">
-          {artworks.length === 0 ? (
-            <>
-              <p>Your inventory is empty.</p>
-              <p style={{ marginTop: 'var(--space-sm)' }}>
-                Add your first artwork or complete a work in progress to get started.
-              </p>
-            </>
-          ) : (
-            <p>No artworks found in this category.</p>
+        <div className="empty-state">
+          <h3>{artworks.length === 0 ? 'Your catalogue is empty' : 'No matching artworks'}</h3>
+          <p>
+            {artworks.length === 0
+              ? 'Add finished works directly or promote completed pieces from your studio.'
+              : 'Try another filter or search term.'}
+          </p>
+          {artworks.length === 0 && (
+            <button type="button" className="btn btn-primary" onClick={() => setShowModal(true)}>
+              Add artwork
+            </button>
           )}
         </div>
-      ) : (
-        <div className="inventory__grid">
+      ) : viewMode === 'grid' ? (
+        <div className="inventory-grid">
           {filteredArtworks.map((artwork) => (
             <ArtCard
               key={artwork.id}
               artwork={artwork}
+              onView={setViewingArtwork}
+              onEdit={(a) => {
+                setEditingArtwork(a)
+                setShowModal(true)
+              }}
               onArchive={handleArchive}
+              onDelete={setDeletingArtwork}
             />
           ))}
         </div>
+      ) : (
+        <div className="data-table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Work</th>
+                <th>Medium & Size</th>
+                <th>Status</th>
+                <th>Price</th>
+                <th>Location</th>
+                <th style={{ textAlign: 'right' }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredArtworks.map((art) => {
+                const statusKey = art.status || 'available'
+                const statusMeta = ARTWORK_STATUSES[statusKey] || ARTWORK_STATUSES.available
+                return (
+                  <tr key={art.id}>
+                    <td>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+                        {art.thumbnailUrl ? (
+                          <img src={art.thumbnailUrl} alt="" className="data-table__thumb" />
+                        ) : (
+                          <div className="data-table__thumb-placeholder">{(art.title || 'A').charAt(0)}</div>
+                        )}
+                        <button
+                          type="button"
+                          style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left', fontFamily: 'var(--font-display)', fontSize: 'var(--text-md)' }}
+                          onClick={() => setViewingArtwork(art)}
+                        >
+                          {art.title}{art.yearCompleted ? `, ${art.yearCompleted}` : ''}
+                        </button>
+                      </div>
+                    </td>
+                    <td>
+                      <div>{art.medium}</div>
+                      {art.dimensions && (
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{art.dimensions}</div>
+                      )}
+                    </td>
+                    <td>
+                      <span className="status-inline">
+                        <span className={`status-dot ${statusKey}`} />
+                        {statusMeta.label}
+                      </span>
+                    </td>
+                    <td className="tabular">{formatArtworkPrice(art)}</td>
+                    <td>{art.location || '—'}</td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <span style={{ display: 'inline-flex', gap: 'var(--space-3)' }}>
+                        <button type="button" className="btn-text" onClick={() => { setEditingArtwork(art); setShowModal(true) }}>Edit</button>
+                        <button type="button" className="btn-text" onClick={() => handleArchive(art)}>{art.archived ? 'Restore' : 'Archive'}</button>
+                        <button type="button" className="btn-text danger" onClick={() => setDeletingArtwork(art)}>Delete</button>
+                      </span>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
 
-      {showAddModal && (
-        <AddArtworkModal
-          onSave={handleAddArtwork}
-          onClose={() => setShowAddModal(false)}
+      {showModal && (
+        <ArtworkModal
+          artwork={editingArtwork}
           isSaving={isSaving}
+          onSave={handleSaveArtwork}
+          onClose={() => {
+            setShowModal(false)
+            setEditingArtwork(null)
+          }}
         />
       )}
+
+      {viewingArtwork && (
+        <ArtworkDetailModal
+          artwork={viewingArtwork}
+          onClose={() => setViewingArtwork(null)}
+          onEdit={(a) => {
+            setEditingArtwork(a)
+            setShowModal(true)
+          }}
+          onArchive={handleArchive}
+          onDelete={setDeletingArtwork}
+        />
+      )}
+
+      <ConfirmDialog
+        open={Boolean(deletingArtwork)}
+        title={`Delete "${deletingArtwork?.title || 'artwork'}"?`}
+        message="This permanently removes the artwork record and its uploaded image."
+        confirmLabel="Delete"
+        destructive
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setDeletingArtwork(null)}
+      />
     </div>
   )
 }

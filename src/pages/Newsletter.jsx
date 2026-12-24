@@ -1,374 +1,457 @@
-import { useState } from 'react'
+import { useState, useMemo } from 'react'
+import { useQuery } from 'convex/react'
+import { api } from '../../convex/_generated/api'
+import { useAuth } from '../context/AuthContext'
 import { useCollectors } from '../context/CollectorContext'
+import { useToast } from '../context/ToastContext'
 import { formatDate } from '../utils/dateUtils'
+import ConfirmDialog from '../components/ConfirmDialog'
 
 const TEMPLATES = {
   studioUpdate: {
-    name: 'Studio Update',
-    subject: 'News from the Studio',
-    body: `Dear Friends,
+    name: 'Studio update',
+    subject: 'News from the studio',
+    body: `Dear friends,
 
-I hope this message finds you well. I wanted to share some exciting updates from the studio.
+I wanted to share a few recent updates from the studio.
 
-[NEW WORK]
-I've been working on a new series that explores...
+New work
+I have been developing a new series exploring...
 
-[EXHIBITIONS & EVENTS]
+Exhibitions and events
 Coming up, you can see my work at...
 
-[STUDIO VISITS]
-If you're in the area, I'd love to welcome you for a studio visit. Please reach out to schedule a time.
-
-Thank you for your continued support and interest in my work.
+Studio visits
+If you are nearby, I would be glad to welcome you for a studio visit. Reply anytime to schedule a time.
 
 Warm regards,
-[Your Name]`
+[Your name]`,
   },
   exhibitionAnnouncement: {
-    name: 'Exhibition Announcement',
-    subject: 'You\'re Invited: New Exhibition',
-    body: `Dear Collectors and Friends,
+    name: 'Exhibition announcement',
+    subject: 'Invitation: upcoming exhibition',
+    body: `Dear collectors and friends,
 
-I'm thrilled to invite you to my upcoming exhibition:
+You are warmly invited to my upcoming exhibition:
 
-[EXHIBITION TITLE]
-[GALLERY NAME]
-[ADDRESS]
-[DATES]
-[OPENING RECEPTION: DATE & TIME]
+[Exhibition title]
+[Gallery name and address]
+[Dates]
+Opening reception: [Date and time]
 
-This body of work represents...
+This body of work brings together...
 
 I hope to see you there.
 
 Best wishes,
-[Your Name]`
-  },
-  seasonalGreeting: {
-    name: 'Seasonal Greeting',
-    subject: 'Warm Wishes from the Studio',
-    body: `Dear Friends,
-
-As another year comes to a close, I wanted to take a moment to thank you for your support of my work.
-
-Looking back on this year, I'm grateful for...
-
-In the coming year, I'm excited to...
-
-Wishing you all the best for the season ahead.
-
-With gratitude,
-[Your Name]`
+[Your name]`,
   },
   newWorkAvailable: {
-    name: 'New Work Available',
-    subject: 'New Artwork Available',
-    body: `Dear Collectors,
+    name: 'New work available',
+    subject: 'New artwork available from the studio',
+    body: `Dear collectors,
 
-I'm pleased to share that new work is now available from the studio.
+Several new pieces are now available directly from the studio.
 
-[DESCRIBE THE NEW PIECES]
+[Insert artwork details below]
 
-[PRICING/AVAILABILITY INFORMATION]
-
-Please don't hesitate to reach out if you'd like more information or to arrange a viewing.
+Please reply if you would like additional detail photos, framing options, or to arrange a viewing.
 
 Best,
-[Your Name]`
-  }
+[Your name]`,
+  },
+  seasonalGreeting: {
+    name: 'Seasonal note',
+    subject: 'Seasonal wishes from the studio',
+    body: `Dear friends,
+
+Thank you for following and supporting my work throughout the year.
+
+Looking back, I am especially grateful for...
+
+In the season ahead, I am looking forward to...
+
+With gratitude,
+[Your name]`,
+  },
 }
 
 function Newsletter() {
-  const { collectors, newsletters, saveNewsletter, deleteNewsletter } = useCollectors()
+  const { sessionToken } = useAuth()
+  const {
+    collectors,
+    newsletters,
+    saveNewsletter,
+    deleteNewsletter,
+    markNewsletterSent,
+  } = useCollectors()
+  const toast = useToast()
+
+  const artworks = useQuery(api.artworks.list, sessionToken ? { sessionToken } : 'skip') || []
+  const availableArtworks = useMemo(
+    () => artworks.filter((a) => !a.archived && (a.status || 'available') === 'available'),
+    [artworks]
+  )
 
   const [currentDraft, setCurrentDraft] = useState({
     id: null,
     subject: '',
     body: '',
-    selectedRecipients: []
+    recipientIds: [],
+    sentAt: null,
   })
-  const [showRecipients, setShowRecipients] = useState(false)
+  const [editorTab, setEditorTab] = useState('write')
   const [showTemplates, setShowTemplates] = useState(false)
   const [showSavedDrafts, setShowSavedDrafts] = useState(false)
-  const [copySuccess, setCopySuccess] = useState('')
+  const [showArtworkPicker, setShowArtworkPicker] = useState(false)
+  const [recipientSearch, setRecipientSearch] = useState('')
+  const [isSaving, setIsSaving] = useState(false)
+  const [deletingDraft, setDeletingDraft] = useState(null)
 
-  const applyTemplate = (templateKey) => {
-    const template = TEMPLATES[templateKey]
-    setCurrentDraft({
-      ...currentDraft,
-      subject: template.subject,
-      body: template.body
-    })
+  const applyTemplate = (key) => {
+    const t = TEMPLATES[key]
+    setCurrentDraft((prev) => ({ ...prev, subject: t.subject, body: t.body }))
     setShowTemplates(false)
+    setEditorTab('write')
   }
 
-  const saveDraft = () => {
-    if (!currentDraft.subject && !currentDraft.body) return
+  const handleSaveDraft = async () => {
+    if (!currentDraft.subject.trim() && !currentDraft.body.trim()) {
+      toast.info('Write a subject or message first.')
+      return
+    }
+    setIsSaving(true)
+    try {
+      const saved = await saveNewsletter({
+        id: currentDraft.id,
+        subject: currentDraft.subject,
+        body: currentDraft.body,
+        recipientIds: currentDraft.recipientIds,
+      })
+      setCurrentDraft((prev) => ({ ...prev, id: saved.id }))
+      toast.success('Draft saved')
+    } catch {
+      toast.error('Could not save draft')
+    } finally {
+      setIsSaving(false)
+    }
+  }
 
-    saveNewsletter({
-      id: currentDraft.id,
-      subject: currentDraft.subject,
-      body: currentDraft.body,
-      selectedRecipients: currentDraft.selectedRecipients,
-      status: 'draft'
-    })
-
-    setCopySuccess('Draft saved!')
-    setTimeout(() => setCopySuccess(''), 2000)
+  const handleMarkSent = async () => {
+    setIsSaving(true)
+    try {
+      let id = currentDraft.id
+      if (!id) {
+        const saved = await saveNewsletter({
+          id: null,
+          subject: currentDraft.subject || 'Untitled newsletter',
+          body: currentDraft.body,
+          recipientIds: currentDraft.recipientIds,
+        })
+        id = saved.id
+      }
+      await markNewsletterSent(id)
+      setCurrentDraft((prev) => ({ ...prev, id, sentAt: Date.now() }))
+      toast.success('Marked as sent')
+    } catch {
+      toast.error('Could not mark as sent')
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   const loadDraft = (newsletter) => {
     setCurrentDraft({
       id: newsletter.id,
-      subject: newsletter.subject,
-      body: newsletter.body,
-      selectedRecipients: newsletter.selectedRecipients || []
+      subject: newsletter.subject || '',
+      body: newsletter.body || '',
+      recipientIds: newsletter.recipientIds || newsletter.selectedRecipients || [],
+      sentAt: newsletter.sentAt || null,
     })
     setShowSavedDrafts(false)
+    setEditorTab('write')
   }
 
   const newDraft = () => {
-    setCurrentDraft({
-      id: null,
-      subject: '',
-      body: '',
-      selectedRecipients: []
-    })
+    setCurrentDraft({ id: null, subject: '', body: '', recipientIds: [], sentAt: null })
+    setEditorTab('write')
   }
 
   const toggleRecipient = (id) => {
-    setCurrentDraft(prev => ({
+    setCurrentDraft((prev) => ({
       ...prev,
-      selectedRecipients: prev.selectedRecipients.includes(id)
-        ? prev.selectedRecipients.filter(r => r !== id)
-        : [...prev.selectedRecipients, id]
+      recipientIds: prev.recipientIds.includes(id)
+        ? prev.recipientIds.filter((r) => r !== id)
+        : [...prev.recipientIds, id],
     }))
   }
 
-  const selectAllRecipients = () => {
-    setCurrentDraft(prev => ({
+  const selectAll = () => {
+    setCurrentDraft((prev) => ({
       ...prev,
-      selectedRecipients: collectors.map(c => c.id)
+      recipientIds: collectors.filter((c) => c.email).map((c) => c.id),
     }))
   }
 
   const selectByCategory = (category) => {
-    const categoryCollectors = collectors.filter(c => c.category === category)
-    setCurrentDraft(prev => ({
+    const ids = collectors.filter((c) => c.category === category && c.email).map((c) => c.id)
+    setCurrentDraft((prev) => ({
       ...prev,
-      selectedRecipients: [...new Set([...prev.selectedRecipients, ...categoryCollectors.map(c => c.id)])]
+      recipientIds: [...new Set([...prev.recipientIds, ...ids])],
     }))
   }
 
-  const getRecipientEmails = () => {
-    return collectors
-      .filter(c => currentDraft.selectedRecipients.includes(c.id))
-      .map(c => c.email)
+  const insertArtwork = (artwork) => {
+    const year = artwork.yearCompleted ? ` (${artwork.yearCompleted})` : ''
+    const details = [artwork.medium, artwork.dimensions].filter(Boolean).join(', ')
+    const price = artwork.price != null ? `$${Number(artwork.price).toLocaleString()}` : 'Price on inquiry'
+    const block = `\n${artwork.title}${year}\n${details} — ${price}\n`
+    setCurrentDraft((prev) => ({ ...prev, body: `${prev.body}${block}` }))
+    setShowArtworkPicker(false)
+    toast.success(`Inserted "${artwork.title}"`)
   }
 
-  const copyEmailList = () => {
-    const emails = getRecipientEmails().join(', ')
-    navigator.clipboard.writeText(emails)
-    setCopySuccess('Emails copied!')
-    setTimeout(() => setCopySuccess(''), 2000)
+  const selectedCollectors = useMemo(
+    () => collectors.filter((c) => currentDraft.recipientIds.includes(c.id)),
+    [collectors, currentDraft.recipientIds]
+  )
+
+  const filteredRecipients = useMemo(() => {
+    const q = recipientSearch.trim().toLowerCase()
+    if (!q) return collectors
+    return collectors.filter(
+      (c) =>
+        (c.name || '').toLowerCase().includes(q) ||
+        (c.email || '').toLowerCase().includes(q) ||
+        (c.category || '').toLowerCase().includes(q)
+    )
+  }, [collectors, recipientSearch])
+
+  const getEmails = () => selectedCollectors.map((c) => c.email).filter(Boolean)
+
+  const copyEmails = async () => {
+    const emails = getEmails().join(', ')
+    if (!emails) { toast.info('Select recipients with email addresses first.'); return }
+    await navigator.clipboard.writeText(emails)
+    toast.success(`Copied ${getEmails().length} emails`)
   }
 
-  const copyNewsletter = () => {
-    const content = `Subject: ${currentDraft.subject}\n\n${currentDraft.body}`
-    navigator.clipboard.writeText(content)
-    setCopySuccess('Newsletter copied!')
-    setTimeout(() => setCopySuccess(''), 2000)
+  const copyNewsletter = async () => {
+    await navigator.clipboard.writeText(`Subject: ${currentDraft.subject}\n\n${currentDraft.body}`)
+    toast.success('Copied newsletter text')
   }
 
   const openInEmail = () => {
-    const emails = getRecipientEmails().join(',')
-    const subject = encodeURIComponent(currentDraft.subject)
-    const body = encodeURIComponent(currentDraft.body)
-    window.open(`mailto:${emails}?subject=${subject}&body=${body}`)
+    const bcc = encodeURIComponent(getEmails().join(','))
+    window.open(`mailto:?bcc=${bcc}&subject=${encodeURIComponent(currentDraft.subject)}&body=${encodeURIComponent(currentDraft.body)}`)
   }
 
-  const selectedCollectors = collectors.filter(c =>
-    currentDraft.selectedRecipients.includes(c.id)
-  )
+  const handleConfirmDelete = async () => {
+    if (!deletingDraft) return
+    try {
+      await deleteNewsletter(deletingDraft.id)
+      if (currentDraft.id === deletingDraft.id) newDraft()
+      toast.success('Deleted')
+      setDeletingDraft(null)
+    } catch {
+      toast.error('Could not delete draft')
+    }
+  }
 
   return (
-    <div className="newsletter-page">
-      <div className="page-header">
-        <h1>Studio Newsletter</h1>
-        <p>Draft and send updates to your art contacts</p>
-      </div>
-
-      <div className="newsletter-toolbar">
-        <div className="toolbar-left">
-          <button onClick={() => setShowTemplates(!showTemplates)} className="template-btn">
-            Templates
-          </button>
-          <button onClick={() => setShowSavedDrafts(!showSavedDrafts)} className="drafts-btn">
-            Saved Drafts ({newsletters.length})
-          </button>
-          <button onClick={newDraft} className="new-btn">
-            New Draft
+    <div>
+      <header className="page-header">
+        <h1 className="page-header__title">Studio Newsletter</h1>
+        <div className="page-header__actions">
+          <button type="button" className="btn" onClick={newDraft}>New draft</button>
+          <button type="button" className="btn btn-primary" onClick={handleSaveDraft} disabled={isSaving}>
+            {isSaving ? 'Saving...' : 'Save draft'}
           </button>
         </div>
-        <div className="toolbar-right">
-          {copySuccess && <span className="copy-success">{copySuccess}</span>}
-          <button onClick={saveDraft} className="save-btn">
-            Save Draft
-          </button>
+      </header>
+
+      <div className="toolbar">
+        <div className="toolbar__group" style={{ gap: 'var(--space-5)' }}>
+          <button type="button" className="btn-text" onClick={() => setShowTemplates((v) => !v)}>Templates</button>
+          <button type="button" className="btn-text" onClick={() => setShowSavedDrafts((v) => !v)}>Saved ({newsletters.length})</button>
+          <button type="button" className="btn-text" onClick={() => setShowArtworkPicker((v) => !v)}>Insert artwork</button>
+        </div>
+        <div className="tabs">
+          <button type="button" className={`tab ${editorTab === 'write' ? 'active' : ''}`} onClick={() => setEditorTab('write')}>Write</button>
+          <button type="button" className={`tab ${editorTab === 'preview' ? 'active' : ''}`} onClick={() => setEditorTab('preview')}>Preview</button>
         </div>
       </div>
 
       {showTemplates && (
-        <div className="templates-panel">
-          <h3>Choose a Template</h3>
-          <div className="templates-grid">
-            {Object.entries(TEMPLATES).map(([key, template]) => (
-              <button
-                key={key}
-                onClick={() => applyTemplate(key)}
-                className="template-card"
-              >
-                <strong>{template.name}</strong>
-                <span>{template.subject}</span>
+        <div className="panel-drawer">
+          <h3 style={{ fontSize: 'var(--text-lg)' }}>Templates</h3>
+          <div className="template-grid">
+            {Object.entries(TEMPLATES).map(([key, t]) => (
+              <button key={key} type="button" className="template-tile" onClick={() => applyTemplate(key)}>
+                <strong>{t.name}</strong>
+                <span>{t.subject}</span>
               </button>
             ))}
           </div>
         </div>
       )}
 
-      {showSavedDrafts && newsletters.length > 0 && (
-        <div className="drafts-panel">
-          <h3>Saved Drafts</h3>
-          <div className="drafts-list">
-            {newsletters.map(n => (
-              <div key={n.id} className="draft-item">
-                <div className="draft-info">
-                  <strong>{n.subject || '(No subject)'}</strong>
-                  <span>Last updated: {formatDate(n.updatedAt)}</span>
-                </div>
-                <div className="draft-actions">
-                  <button onClick={() => loadDraft(n)}>Load</button>
-                  <button onClick={() => deleteNewsletter(n.id)} className="delete-btn">
-                    Delete
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      <div className="newsletter-editor">
-        <div className="editor-main">
-          <div className="form-group">
-            <label>Subject Line</label>
-            <input
-              type="text"
-              value={currentDraft.subject}
-              onChange={(e) => setCurrentDraft({ ...currentDraft, subject: e.target.value })}
-              placeholder="Enter your newsletter subject..."
-            />
-          </div>
-          <div className="form-group">
-            <label>Newsletter Content</label>
-            <textarea
-              value={currentDraft.body}
-              onChange={(e) => setCurrentDraft({ ...currentDraft, body: e.target.value })}
-              placeholder="Write your newsletter here..."
-              rows={20}
-            />
-          </div>
-        </div>
-
-        <div className="editor-sidebar">
-          <div className="recipients-section">
-            <div className="recipients-header">
-              <h3>Recipients ({selectedCollectors.length})</h3>
-              <button
-                onClick={() => setShowRecipients(!showRecipients)}
-                className="toggle-btn"
-              >
-                {showRecipients ? 'Hide' : 'Select'}
-              </button>
+      {showArtworkPicker && (
+        <div className="panel-drawer">
+          <h3 style={{ fontSize: 'var(--text-lg)', marginBottom: 'var(--space-2)' }}>Available artworks</h3>
+          {availableArtworks.length === 0 ? (
+            <p className="form-hint">No available artworks in inventory.</p>
+          ) : (
+            <div className="template-grid">
+              {availableArtworks.map((art) => (
+                <button key={art.id} type="button" className="template-tile" onClick={() => insertArtwork(art)}>
+                  <strong>{art.title}{art.yearCompleted ? ` (${art.yearCompleted})` : ''}</strong>
+                  <span>{art.medium}{art.price != null ? ` — $${art.price.toLocaleString()}` : ''}</span>
+                </button>
+              ))}
             </div>
-
-            {showRecipients && (
-              <div className="recipients-selector">
-                <div className="quick-select">
-                  <button onClick={selectAllRecipients}>Select All</button>
-                  <button onClick={() => selectByCategory('collector')}>Collectors</button>
-                  <button onClick={() => selectByCategory('gallery')}>Galleries</button>
-                  <button onClick={() => selectByCategory('press')}>Press</button>
-                </div>
-                <div className="recipient-list">
-                  {collectors.map(c => (
-                    <label key={c.id} className="recipient-item">
-                      <input
-                        type="checkbox"
-                        checked={currentDraft.selectedRecipients.includes(c.id)}
-                        onChange={() => toggleRecipient(c.id)}
-                      />
-                      <span className="recipient-name">{c.name}</span>
-                      <span className="recipient-category">{c.category}</span>
-                    </label>
-                  ))}
-                  {collectors.length === 0 && (
-                    <p className="no-contacts">Add contacts first</p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {selectedCollectors.length > 0 && (
-              <div className="selected-preview">
-                <p>Sending to:</p>
-                <ul>
-                  {selectedCollectors.slice(0, 5).map(c => (
-                    <li key={c.id}>{c.name}</li>
-                  ))}
-                  {selectedCollectors.length > 5 && (
-                    <li className="more">+{selectedCollectors.length - 5} more</li>
-                  )}
-                </ul>
-              </div>
-            )}
-          </div>
-
-          <div className="send-actions">
-            <button
-              onClick={copyEmailList}
-              disabled={selectedCollectors.length === 0}
-              className="action-btn"
-            >
-              Copy Email List
-            </button>
-            <button
-              onClick={copyNewsletter}
-              disabled={!currentDraft.body}
-              className="action-btn"
-            >
-              Copy Newsletter
-            </button>
-            <button
-              onClick={openInEmail}
-              disabled={selectedCollectors.length === 0 || !currentDraft.subject}
-              className="action-btn primary"
-            >
-              Open in Email App
-            </button>
-          </div>
-
-          <div className="tips-section">
-            <h4>Tips</h4>
-            <ul>
-              <li>Keep updates concise and personal</li>
-              <li>Include images of new work when possible</li>
-              <li>Share upcoming exhibitions or events</li>
-              <li>Invite recipients to studio visits</li>
-            </ul>
-          </div>
+          )}
         </div>
+      )}
+
+      {showSavedDrafts && (
+        <div className="panel-drawer">
+          <h3 style={{ fontSize: 'var(--text-lg)', marginBottom: 'var(--space-2)' }}>Saved newsletters</h3>
+          {newsletters.length === 0 ? (
+            <p className="form-hint">No saved drafts yet.</p>
+          ) : (
+            <div className="due-collectors-list">
+              {newsletters.map((n) => (
+                <div key={n.id} className="due-collector-row">
+                  <span>
+                    {n.subject || '(No subject)'}{' '}
+                    <span className="form-hint">
+                      — {n.sentAt ? `Sent ${formatDate(n.sentAt)}` : `Updated ${formatDate(n.updatedAt)}`}
+                    </span>
+                  </span>
+                  <span style={{ display: 'inline-flex', gap: 'var(--space-3)' }}>
+                    <button type="button" className="btn-text" onClick={() => loadDraft(n)}>Load</button>
+                    <button type="button" className="btn-text danger" onClick={() => setDeletingDraft(n)}>Delete</button>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="newsletter-layout">
+        <div>
+          {currentDraft.sentAt && (
+            <p className="status-inline good" style={{ marginBottom: 'var(--space-3)' }}>
+              <span className="status-dot completed" />
+              Sent {formatDate(currentDraft.sentAt)}
+            </p>
+          )}
+          {editorTab === 'write' ? (
+            <>
+              <div className="form-group">
+                <label className="form-label" htmlFor="nl-subject">Subject line</label>
+                <input
+                  id="nl-subject"
+                  className="form-input"
+                  value={currentDraft.subject}
+                  onChange={(e) => setCurrentDraft((p) => ({ ...p, subject: e.target.value }))}
+                  placeholder="News from the studio"
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="nl-body">Message</label>
+                <textarea
+                  id="nl-body"
+                  className="form-textarea"
+                  rows={18}
+                  value={currentDraft.body}
+                  onChange={(e) => setCurrentDraft((p) => ({ ...p, body: e.target.value }))}
+                  placeholder="Write your update..."
+                />
+              </div>
+            </>
+          ) : (
+            <div className="newsletter-preview">
+              <h2 className="newsletter-preview__subject">{currentDraft.subject || '(No subject)'}</h2>
+              <div className="newsletter-preview__meta">
+                BCC: {selectedCollectors.length} recipient{selectedCollectors.length !== 1 ? 's' : ''}
+              </div>
+              <div className="newsletter-preview__body">
+                {currentDraft.body || 'Start writing to preview your newsletter.'}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <aside>
+          <div className="panel-section">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-2)' }}>
+              <h3 style={{ fontSize: 'var(--text-lg)' }}>Recipients ({selectedCollectors.length})</h3>
+              {selectedCollectors.length > 0 && (
+                <button type="button" className="btn-text" onClick={() => setCurrentDraft((p) => ({ ...p, recipientIds: [] }))}>Clear</button>
+              )}
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-3)', marginBottom: 'var(--space-3)' }}>
+              <button type="button" className="btn-text" onClick={selectAll}>All</button>
+              <button type="button" className="btn-text" onClick={() => selectByCategory('collector')}>Collectors</button>
+              <button type="button" className="btn-text" onClick={() => selectByCategory('gallery')}>Galleries</button>
+              <button type="button" className="btn-text" onClick={() => selectByCategory('press')}>Press</button>
+            </div>
+            <input
+              type="search"
+              className="form-input"
+              style={{ fontSize: 'var(--text-xs)', padding: '0.4rem 0.65rem' }}
+              placeholder="Filter contacts..."
+              value={recipientSearch}
+              onChange={(e) => setRecipientSearch(e.target.value)}
+            />
+            <div className="recipient-scroll">
+              {filteredRecipients.length === 0 ? (
+                <p className="form-hint" style={{ padding: 'var(--space-2) 0' }}>No contacts found.</p>
+              ) : (
+                filteredRecipients.map((c) => (
+                  <label key={c.id} className="recipient-row">
+                    <input
+                      type="checkbox"
+                      checked={currentDraft.recipientIds.includes(c.id)}
+                      onChange={() => toggleRecipient(c.id)}
+                    />
+                    <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-subtle)' }}>{c.category}</span>
+                  </label>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="panel-section" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+            <button type="button" className="btn btn-primary" disabled={getEmails().length === 0 || !currentDraft.subject} onClick={openInEmail}>
+              Open in email app (BCC)
+            </button>
+            <button type="button" className="btn" disabled={getEmails().length === 0} onClick={copyEmails}>
+              Copy BCC email list
+            </button>
+            <button type="button" className="btn" disabled={!currentDraft.body} onClick={copyNewsletter}>
+              Copy newsletter text
+            </button>
+            <button type="button" className="btn" disabled={!currentDraft.body && !currentDraft.subject} onClick={handleMarkSent}>
+              Mark as sent
+            </button>
+          </div>
+        </aside>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(deletingDraft)}
+        title="Delete saved newsletter?"
+        message="This removes the draft permanently."
+        confirmLabel="Delete"
+        destructive
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setDeletingDraft(null)}
+      />
     </div>
   )
 }

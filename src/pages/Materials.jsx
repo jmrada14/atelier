@@ -1,43 +1,65 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect, useRef } from 'react'
 import { useQuery, useMutation } from 'convex/react'
+import { Plus, Minus, Search, X } from 'lucide-react'
 import { api } from '../../convex/_generated/api'
 import { useAuth } from '../context/AuthContext'
+import { useToast } from '../context/ToastContext'
+import { resolvePigmentColor } from '../utils/pigments'
+import { formatDate } from '../utils/dateUtils'
+import ConfirmDialog from '../components/ConfirmDialog'
 
 const CATEGORIES = [
-  { key: 'paints', label: 'Paints & Pigments', icon: '🎨' },
-  { key: 'brushes', label: 'Brushes & Tools', icon: '🖌️' },
-  { key: 'surfaces', label: 'Surfaces & Canvas', icon: '🖼️' },
-  { key: 'mediums', label: 'Mediums & Solvents', icon: '💧' },
-  { key: 'other', label: 'Other Supplies', icon: '📦' },
+  { key: 'paints', label: 'Paints & pigments' },
+  { key: 'brushes', label: 'Brushes & tools' },
+  { key: 'surfaces', label: 'Surfaces & canvas' },
+  { key: 'mediums', label: 'Mediums & solvents' },
+  { key: 'other', label: 'Other supplies' },
 ]
 
-const POPULAR_SUPPLIERS = [
+const SUPPLIERS = [
   { name: 'Blick Art Materials', url: 'https://www.dickblick.com/search/?q=' },
-  { name: 'Jerry\'s Artarama', url: 'https://www.jerrysartarama.com/search?q=' },
+  { name: "Jerry's Artarama", url: 'https://www.jerrysartarama.com/search?q=' },
   { name: 'Utrecht', url: 'https://www.utrechtart.com/search?q=' },
+  { name: "Jackson's Art", url: 'https://www.jacksonsart.com/search/?q=' },
   { name: 'Amazon', url: 'https://www.amazon.com/s?k=' },
-  { name: 'Jackson\'s Art', url: 'https://www.jacksonsart.com/search/?q=' },
 ]
 
 const PAINT_BRANDS = [
   'Golden', 'Liquitex', 'Winsor & Newton', 'Gamblin', 'Old Holland',
   'Sennelier', 'Daniel Smith', 'M. Graham', 'Holbein', 'Williamsburg',
-  'Utrecht', 'Grumbacher', 'Schmincke', 'Rembrandt', 'Other'
+  'Utrecht', 'Grumbacher', 'Schmincke', 'Rembrandt', 'Other',
 ]
+
+function formatCurrency(amount) {
+  if (amount == null || isNaN(amount)) return '$0'
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(amount)
+}
 
 function Materials() {
   const { sessionToken } = useAuth()
+  const toast = useToast()
+
+  const allMaterials = useQuery(api.materials.list, sessionToken ? { sessionToken } : 'skip') || []
+  const createMaterial = useMutation(api.materials.create)
+  const updateMaterial = useMutation(api.materials.update)
+  const removeMaterial = useMutation(api.materials.remove)
+
   const [activeTab, setActiveTab] = useState('inventory')
   const [filterCategory, setFilterCategory] = useState('all')
-  const [showAddModal, setShowAddModal] = useState(false)
-  const [editingItem, setEditingItem] = useState(null)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [sortBy, setSortBy] = useState('low-stock')
   const [showLowStockOnly, setShowLowStockOnly] = useState(false)
-  const [isSaving, setIsSaving] = useState(false)
+  const [openBuyMenuId, setOpenBuyMenuId] = useState(null)
 
-  // Form state for add/edit modal
+  const [showModal, setShowModal] = useState(false)
+  const [editingItem, setEditingItem] = useState(null)
+  const [deletingItem, setDeletingItem] = useState(null)
+  const [isSaving, setIsSaving] = useState(false)
+  const buyMenuRef = useRef(null)
+
   const [formData, setFormData] = useState({
     name: '',
-    category: 'other',
+    category: 'paints',
     quantity: 1,
     lowStockThreshold: 1,
     brand: '',
@@ -49,24 +71,66 @@ function Materials() {
     notes: '',
   })
 
-  // Convex queries and mutations
-  const allMaterials = useQuery(
-    api.materials.list,
-    sessionToken ? { sessionToken } : "skip"
-  ) || []
+  useEffect(() => {
+    if (!openBuyMenuId) return
+    const handleClick = (e) => {
+      if (buyMenuRef.current && !buyMenuRef.current.contains(e.target)) setOpenBuyMenuId(null)
+    }
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setOpenBuyMenuId(null)
+    }
+    document.addEventListener('mousedown', handleClick)
+    window.addEventListener('keydown', handleKey)
+    return () => {
+      document.removeEventListener('mousedown', handleClick)
+      window.removeEventListener('keydown', handleKey)
+    }
+  }, [openBuyMenuId])
 
-  const createMaterial = useMutation(api.materials.create)
-  const updateMaterial = useMutation(api.materials.update)
-  const removeMaterial = useMutation(api.materials.remove)
+  const inventory = useMemo(() => allMaterials.filter((m) => !m.isWishlist), [allMaterials])
+  const wishlist = useMemo(() => allMaterials.filter((m) => m.isWishlist), [allMaterials])
+  const isLowStock = (item) => (item.quantity ?? 0) <= (item.minQuantity ?? 1)
 
-  // Split materials into inventory and wishlist
-  const inventory = allMaterials.filter(m => !m.isWishlist)
-  const wishlist = allMaterials.filter(m => m.isWishlist)
+  const stats = useMemo(() => {
+    const lowStock = inventory.filter(isLowStock)
+    const totalValue = inventory.reduce((sum, i) => sum + ((i.price || 0) * (i.quantity || 0)), 0)
+    const totalUnits = inventory.reduce((sum, i) => sum + (i.quantity || 0), 0)
+    const wishlistValue = wishlist.reduce((sum, i) => sum + (i.price || 0), 0)
+    return { lowStock, totalValue, totalUnits, wishlistValue }
+  }, [inventory, wishlist])
 
-  const resetForm = () => {
+  const currentList = activeTab === 'inventory' ? inventory : wishlist
+
+  const filteredList = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    const list = currentList.filter((item) => {
+      if (filterCategory !== 'all' && item.category !== filterCategory) return false
+      if (showLowStockOnly && activeTab === 'inventory' && !isLowStock(item)) return false
+      if (!q) return true
+      return (
+        (item.name || '').toLowerCase().includes(q) ||
+        (item.brand || '').toLowerCase().includes(q) ||
+        (item.color || '').toLowerCase().includes(q) ||
+        (item.notes || '').toLowerCase().includes(q)
+      )
+    })
+
+    return [...list].sort((a, b) => {
+      if (sortBy === 'name') return (a.name || '').localeCompare(b.name || '')
+      if (sortBy === 'value') return ((b.price || 0) * (b.quantity || 1)) - ((a.price || 0) * (a.quantity || 1))
+      if (sortBy === 'category') return (a.category || '').localeCompare(b.category || '')
+      const aLow = activeTab === 'inventory' && isLowStock(a) ? 0 : 1
+      const bLow = activeTab === 'inventory' && isLowStock(b) ? 0 : 1
+      if (aLow !== bLow) return aLow - bLow
+      return (a.name || '').localeCompare(b.name || '')
+    })
+  }, [currentList, filterCategory, showLowStockOnly, activeTab, searchQuery, sortBy])
+
+  const openAddModal = () => {
+    setEditingItem(null)
     setFormData({
       name: '',
-      category: 'other',
+      category: 'paints',
       quantity: 1,
       lowStockThreshold: 1,
       brand: '',
@@ -77,12 +141,7 @@ function Materials() {
       purchaseLink: '',
       notes: '',
     })
-    setEditingItem(null)
-  }
-
-  const openAddModal = () => {
-    resetForm()
-    setShowAddModal(true)
+    setShowModal(true)
   }
 
   const openEditModal = (item) => {
@@ -90,64 +149,66 @@ function Materials() {
     setFormData({
       name: item.name || '',
       category: item.category || 'other',
-      quantity: item.quantity || 1,
-      lowStockThreshold: item.minQuantity || 1,
+      quantity: item.quantity ?? 1,
+      lowStockThreshold: item.minQuantity ?? 1,
       brand: item.brand || '',
       colorCode: item.color || '',
       size: item.unit || '',
-      cost: item.price || '',
+      cost: item.price != null ? String(item.price) : '',
       purchaseDate: item.lastPurchased ? new Date(item.lastPurchased).toISOString().split('T')[0] : '',
       purchaseLink: item.purchaseUrl || '',
       notes: item.notes || '',
     })
-    setShowAddModal(true)
+    setShowModal(true)
   }
 
-  const handleSaveItem = async (e) => {
+  const handleSave = async (e) => {
     e.preventDefault()
     if (!formData.name.trim()) return
-
     setIsSaving(true)
     try {
-      const materialData = {
+      const payload = {
         sessionToken,
         name: formData.name.trim(),
         category: formData.category,
         brand: formData.brand || undefined,
-        color: formData.colorCode || undefined,
-        quantity: Number(formData.quantity) || 1,
-        unit: formData.size || undefined,
+        color: formData.colorCode.trim() || undefined,
+        quantity: Number(formData.quantity) || 0,
+        unit: formData.size.trim() || undefined,
         minQuantity: Number(formData.lowStockThreshold) || 1,
-        purchaseUrl: formData.purchaseLink || undefined,
-        price: formData.cost ? Number(formData.cost) : undefined,
-        isWishlist: activeTab === 'wishlist',
-        notes: formData.notes || undefined,
+        purchaseUrl: formData.purchaseLink.trim() || undefined,
+        price: formData.cost === '' ? undefined : Number(formData.cost),
+        isWishlist: editingItem ? editingItem.isWishlist : activeTab === 'wishlist',
+        notes: formData.notes.trim() || undefined,
       }
 
       if (editingItem) {
         await updateMaterial({
-          ...materialData,
+          ...payload,
           id: editingItem.id,
           lastPurchased: formData.purchaseDate ? new Date(formData.purchaseDate).getTime() : undefined,
         })
+        toast.success('Supply updated')
       } else {
-        await createMaterial(materialData)
+        await createMaterial(payload)
+        toast.success(activeTab === 'wishlist' ? 'Added to wishlist' : 'Supply added')
       }
 
-      setShowAddModal(false)
-      resetForm()
-    } catch (error) {
-      console.error('Failed to save material:', error)
+      setShowModal(false)
+      setEditingItem(null)
+    } catch {
+      toast.error('Could not save material')
     } finally {
       setIsSaving(false)
     }
   }
 
-  const removeItem = async (id) => {
+  const updateQty = async (item, delta) => {
+    const nextQty = Math.max(0, (item.quantity ?? 0) + delta)
     try {
-      await removeMaterial({ sessionToken, id })
-    } catch (error) {
-      console.error('Failed to remove material:', error)
+      await updateMaterial({ sessionToken, id: item.id, quantity: nextQty })
+    } catch {
+      toast.error('Could not update quantity')
     }
   }
 
@@ -157,537 +218,472 @@ function Materials() {
         sessionToken,
         id: item.id,
         isWishlist: false,
+        quantity: Math.max(1, item.quantity || 1),
+        lastPurchased: Date.now(),
       })
-    } catch (error) {
-      console.error('Failed to move to inventory:', error)
+      toast.success(`Moved ${item.name} to supplies`)
+    } catch {
+      toast.error('Could not move item')
     }
   }
 
-  const updateQuantity = async (id, delta) => {
-    const item = inventory.find(i => i.id === id)
-    if (!item) return
-
-    const newQty = Math.max(0, (item.quantity || 1) + delta)
+  const handleConfirmDelete = async () => {
+    if (!deletingItem) return
     try {
-      await updateMaterial({
-        sessionToken,
-        id,
-        quantity: newQty,
-      })
-    } catch (error) {
-      console.error('Failed to update quantity:', error)
+      await removeMaterial({ sessionToken, id: deletingItem.id })
+      toast.success('Item removed')
+      setDeletingItem(null)
+    } catch {
+      toast.error('Could not remove item')
     }
   }
-
-  // Calculate stats
-  const stats = useMemo(() => {
-    const lowStock = inventory.filter(item =>
-      (item.quantity || 1) <= (item.minQuantity || 1)
-    )
-    const totalValue = inventory.reduce((sum, item) =>
-      sum + ((item.price || 0) * (item.quantity || 1)), 0
-    )
-    const totalItems = inventory.reduce((sum, item) => sum + (item.quantity || 1), 0)
-
-    return { lowStock, totalValue, totalItems }
-  }, [inventory])
-
-  const currentList = activeTab === 'inventory' ? inventory : wishlist
-  const filteredList = useMemo(() => {
-    let result = currentList
-
-    if (filterCategory !== 'all') {
-      result = result.filter(item => item.category === filterCategory)
-    }
-
-    if (showLowStockOnly && activeTab === 'inventory') {
-      result = result.filter(item =>
-        (item.quantity || 1) <= (item.minQuantity || 1)
-      )
-    }
-
-    return result
-  }, [currentList, filterCategory, showLowStockOnly, activeTab])
-
-  const formatDate = (timestamp) => {
-    if (!timestamp) return null
-    const date = new Date(timestamp)
-    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-  }
-
-  const formatCurrency = (amount) => {
-    if (!amount) return null
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(amount)
-  }
-
-  const getCategoryInfo = (key) => CATEGORIES.find(c => c.key === key) || CATEGORIES[4]
-
-  const isLowStock = (item) => (item.quantity || 1) <= (item.minQuantity || 1)
 
   const getSearchUrl = (item, supplier) => {
-    const searchTerm = encodeURIComponent(`${item.brand || ''} ${item.name}`.trim())
-    return `${supplier.url}${searchTerm}`
+    const term = encodeURIComponent(`${item.brand || ''} ${item.name}`.trim())
+    return `${supplier.url}${term}`
   }
 
+  const previewSwatch = resolvePigmentColor(formData.colorCode)
+
   return (
-    <div className="materials-page">
-      <header style={{ marginBottom: 'var(--space-xl)' }}>
-        <h1 style={{ fontFamily: 'var(--font-display)', fontSize: '2rem', fontWeight: '500', marginBottom: 'var(--space-xs)' }}>
-          Art Materials
-        </h1>
-        <p style={{ color: 'var(--graphite)', fontStyle: 'italic' }}>
-          Track your supplies, expenses, and wishlist
-        </p>
+    <div>
+      <header className="page-header">
+        <h1 className="page-header__title">Materials</h1>
+        <div className="page-header__actions">
+          <button type="button" className="btn btn-primary" onClick={openAddModal}>
+            {activeTab === 'inventory' ? 'Add supply' : 'Add to wishlist'}
+          </button>
+        </div>
       </header>
 
-      {/* Low Stock Alert Banner */}
+      <section className="summary-bar" aria-label="Materials summary">
+        <div className="summary-item">
+          <span className="summary-item__value">{stats.totalUnits}</span>
+          <span className="summary-item__label">{inventory.length} products</span>
+        </div>
+        <div className="summary-item">
+          <span className="summary-item__value">{formatCurrency(stats.totalValue)}</span>
+          <span className="summary-item__label">Inventory value</span>
+        </div>
+        <div className="summary-item">
+          <span className="summary-item__value">{stats.lowStock.length}</span>
+          <span className={`summary-item__label ${stats.lowStock.length > 0 ? 'alert' : ''}`}>Low stock</span>
+        </div>
+        <div className="summary-item">
+          <span className="summary-item__value">{wishlist.length}</span>
+          <span className="summary-item__label">Wishlist ({formatCurrency(stats.wishlistValue)})</span>
+        </div>
+      </section>
+
       {stats.lowStock.length > 0 && activeTab === 'inventory' && (
-        <div className="low-stock-alert">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-            <line x1="12" y1="9" x2="12" y2="13" />
-            <line x1="12" y1="17" x2="12.01" y2="17" />
-          </svg>
+        <div className="notice-line">
           <span>
-            <strong>{stats.lowStock.length} item{stats.lowStock.length !== 1 ? 's' : ''}</strong> running low:
-            {' '}{stats.lowStock.slice(0, 3).map(i => i.name).join(', ')}
-            {stats.lowStock.length > 3 && ` and ${stats.lowStock.length - 3} more`}
+            <strong>{stats.lowStock.length} low stock:</strong>{' '}
+            {stats.lowStock.slice(0, 3).map((i) => i.name).join(', ')}
+            {stats.lowStock.length > 3 ? ` +${stats.lowStock.length - 3} more` : ''}
           </span>
-          <button onClick={() => setShowLowStockOnly(!showLowStockOnly)}>
-            {showLowStockOnly ? 'Show All' : 'View'}
-          </button>
-        </div>
-      )}
-
-      {/* Stats Summary */}
-      {activeTab === 'inventory' && inventory.length > 0 && (
-        <div className="materials-stats">
-          <div className="stat-card">
-            <span className="stat-value">{stats.totalItems}</span>
-            <span className="stat-label">Total Items</span>
-          </div>
-          <div className="stat-card">
-            <span className="stat-value">{inventory.length}</span>
-            <span className="stat-label">Unique Products</span>
-          </div>
-          <div className="stat-card">
-            <span className="stat-value">{formatCurrency(stats.totalValue) || '$0'}</span>
-            <span className="stat-label">Inventory Value</span>
-          </div>
-          <div className="stat-card warning">
-            <span className="stat-value">{stats.lowStock.length}</span>
-            <span className="stat-label">Low Stock</span>
-          </div>
-        </div>
-      )}
-
-      <div className="materials-tabs">
-        <button
-          className={`tab ${activeTab === 'inventory' ? 'active' : ''}`}
-          onClick={() => { setActiveTab('inventory'); setShowLowStockOnly(false) }}
-        >
-          <span style={{ marginRight: '6px' }}>📦</span>
-          My Supplies ({inventory.length})
-        </button>
-        <button
-          className={`tab ${activeTab === 'wishlist' ? 'active' : ''}`}
-          onClick={() => { setActiveTab('wishlist'); setShowLowStockOnly(false) }}
-        >
-          <span style={{ marginRight: '6px' }}>⭐</span>
-          Wishlist ({wishlist.length})
-        </button>
-      </div>
-
-      {/* Add Button and Filters */}
-      <div className="materials-toolbar">
-        <button className="add-material-btn" onClick={openAddModal}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <line x1="12" y1="5" x2="12" y2="19" />
-            <line x1="5" y1="12" x2="19" y2="12" />
-          </svg>
-          Add {activeTab === 'inventory' ? 'Supply' : 'to Wishlist'}
-        </button>
-
-        {/* Category filter pills */}
-        <div className="category-filters">
           <button
-            onClick={() => setFilterCategory('all')}
-            className={`filter-pill ${filterCategory === 'all' ? 'active' : ''}`}
+            type="button"
+            className="btn-text"
+            onClick={() => setShowLowStockOnly((prev) => !prev)}
           >
-            All
+            {showLowStockOnly ? 'Show all' : 'Filter low stock'}
           </button>
-          {CATEGORIES.map(cat => {
-            const count = currentList.filter(i => i.category === cat.key).length
-            if (count === 0) return null
-            return (
-              <button
-                key={cat.key}
-                onClick={() => setFilterCategory(cat.key)}
-                className={`filter-pill ${filterCategory === cat.key ? 'active' : ''}`}
-              >
-                <span>{cat.icon}</span>
-                <span>{cat.label}</span>
-                <span className="filter-count">{count}</span>
-              </button>
-            )
-          })}
+        </div>
+      )}
+
+      <div className="toolbar">
+        <div className="tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'inventory'}
+            className={`tab ${activeTab === 'inventory' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('inventory')
+              setShowLowStockOnly(false)
+            }}
+          >
+            My supplies <span className="tab__count">{inventory.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'wishlist'}
+            className={`tab ${activeTab === 'wishlist' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('wishlist')
+              setShowLowStockOnly(false)
+            }}
+          >
+            Wishlist <span className="tab__count">{wishlist.length}</span>
+          </button>
+        </div>
+
+        <div className="toolbar__group">
+          <div className="search-field">
+            <Search size={14} className="search-field__icon" />
+            <input
+              type="search"
+              className="search-field__input"
+              placeholder="Search..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+          <select
+            className="toolbar__select"
+            value={filterCategory}
+            onChange={(e) => setFilterCategory(e.target.value)}
+            aria-label="Filter by category"
+          >
+            <option value="all">All categories</option>
+            {CATEGORIES.map((cat) => (
+              <option key={cat.key} value={cat.key}>{cat.label}</option>
+            ))}
+          </select>
+          <select
+            className="toolbar__select"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value)}
+            aria-label="Sort materials"
+          >
+            <option value="low-stock">Low stock first</option>
+            <option value="name">Name</option>
+            <option value="value">Total value</option>
+            <option value="category">Category</option>
+          </select>
         </div>
       </div>
 
-      <div className="materials-list">
-        {filteredList.length === 0 ? (
-          <p className="empty-message">
-            {currentList.length === 0 ? (
-              activeTab === 'inventory'
-                ? 'No supplies in your inventory yet. Start adding what you have!'
-                : 'Your wishlist is empty. Add materials you want to get!'
-            ) : (
-              showLowStockOnly
-                ? 'No low stock items in this category.'
-                : 'No items in this category.'
-            )}
-          </p>
-        ) : (
-          filteredList.map(item => {
-            const catInfo = getCategoryInfo(item.category)
-            const lowStock = isLowStock(item) && activeTab === 'inventory'
+      {filteredList.length === 0 ? (
+        <div className="empty-state">
+          <h3>
+            {currentList.length === 0
+              ? activeTab === 'inventory'
+                ? 'No supplies yet'
+                : 'Wishlist is empty'
+              : 'No matching supplies'}
+          </h3>
+          {currentList.length === 0 && (
+            <button type="button" className="btn btn-primary" onClick={openAddModal}>
+              {activeTab === 'inventory' ? 'Add supply' : 'Add to wishlist'}
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="ledger">
+          {filteredList.map((item) => {
+            const cat = CATEGORIES.find((c) => c.key === item.category) || CATEGORIES[4]
+            const lowStock = activeTab === 'inventory' && isLowStock(item)
+            const swatchHex = resolvePigmentColor(item.color) || resolvePigmentColor(item.name)
 
             return (
-              <div key={item.id} className={`material-item ${lowStock ? 'low-stock' : ''}`}>
-                <div className="material-main">
-                  <div className="material-icon">{catInfo.icon}</div>
-                  <div className="material-info">
-                    <div className="material-name-row">
-                      <span className="material-name">{item.name}</span>
-                      {item.brand && <span className="material-brand">{item.brand}</span>}
-                      {lowStock && (
-                        <span className="low-stock-badge">Low Stock</span>
-                      )}
-                    </div>
-                    <div className="material-details">
-                      {item.color && (
-                        <span className="material-detail">
-                          <span
-                            className="color-swatch"
-                            style={{ backgroundColor: item.color }}
-                          />
-                          {item.color}
-                        </span>
-                      )}
-                      {item.unit && (
-                        <span className="material-detail">{item.unit}</span>
-                      )}
-                      {item.price && (
-                        <span className="material-detail cost">
-                          {formatCurrency(item.price)}
-                          {activeTab === 'inventory' && item.quantity > 1 && (
-                            <span className="total-cost">
-                              ({formatCurrency(item.price * item.quantity)} total)
-                            </span>
-                          )}
-                        </span>
-                      )}
-                      {item.lastPurchased && (
-                        <span className="material-detail date">
-                          Purchased {formatDate(item.lastPurchased)}
-                        </span>
-                      )}
-                    </div>
-                    {item.notes && (
-                      <div className="material-notes">{item.notes}</div>
+              <div key={item.id} className="ledger-row">
+                <div className="ledger-row__main">
+                  <div className="ledger-row__title-line">
+                    {swatchHex && (
+                      <span
+                        className="pigment-swatch"
+                        style={{ backgroundColor: swatchHex }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="ledger-row__title">{item.name}</span>
+                    {item.brand && <span className="tag">{item.brand}</span>}
+                    {lowStock && (
+                      <span className="status-inline soon">
+                        <span className="status-dot in-progress" />
+                        Low stock
+                      </span>
                     )}
                   </div>
+                  <div className="ledger-row__meta">
+                    <span>{cat.label}</span>
+                    {item.unit && <span>{item.unit}</span>}
+                    {item.price != null && (
+                      <span>
+                        {formatCurrency(item.price)}
+                        {activeTab === 'inventory' && item.quantity > 1
+                          ? ` (${formatCurrency(item.price * item.quantity)})`
+                          : ''}
+                      </span>
+                    )}
+                    {item.lastPurchased && <span>{formatDate(item.lastPurchased)}</span>}
+                  </div>
+                  {item.notes && (
+                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-subtle)', marginTop: 4 }}>
+                      {item.notes}
+                    </div>
+                  )}
                 </div>
 
-                {activeTab === 'inventory' && (
-                  <div className="material-quantity">
-                    <button
-                      className="qty-btn"
-                      onClick={() => updateQuantity(item.id, -1)}
-                      disabled={item.quantity <= 0}
-                    >
-                      −
-                    </button>
-                    <span className={`qty-value ${lowStock ? 'low' : ''}`}>
-                      {item.quantity || 1}
-                    </span>
-                    <button
-                      className="qty-btn"
-                      onClick={() => updateQuantity(item.id, 1)}
-                    >
-                      +
-                    </button>
-                  </div>
-                )}
-
-                <div className="material-actions">
-                  {/* Purchase Links Dropdown */}
-                  <div className="purchase-dropdown">
-                    <button className="action-btn purchase" title="Buy more">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <circle cx="9" cy="21" r="1" />
-                        <circle cx="20" cy="21" r="1" />
-                        <path d="M1 1h4l2.68 13.39a2 2 0 002 1.61h9.72a2 2 0 002-1.61L23 6H6" />
-                      </svg>
-                    </button>
-                    <div className="purchase-menu">
-                      <div className="purchase-menu-header">Buy from:</div>
-                      {item.purchaseUrl && (
-                        <a
-                          href={item.purchaseUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="purchase-link saved"
-                        >
-                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71" />
-                            <path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71" />
-                          </svg>
-                          Saved Link
-                        </a>
-                      )}
-                      {POPULAR_SUPPLIERS.map(supplier => (
-                        <a
-                          key={supplier.name}
-                          href={getSearchUrl(item, supplier)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="purchase-link"
-                        >
-                          {supplier.name}
-                        </a>
-                      ))}
+                <div className="ledger-row__actions">
+                  {activeTab === 'inventory' && (
+                    <div className="qty-stepper" aria-label={`Quantity for ${item.name}`}>
+                      <button
+                        type="button"
+                        onClick={() => updateQty(item, -1)}
+                        disabled={(item.quantity ?? 0) <= 0}
+                        aria-label="Decrease quantity"
+                      >
+                        <Minus size={12} />
+                      </button>
+                      <span className={lowStock ? 'low' : ''}>{item.quantity ?? 0}</span>
+                      <button
+                        type="button"
+                        onClick={() => updateQty(item, 1)}
+                        aria-label="Increase quantity"
+                      >
+                        <Plus size={12} />
+                      </button>
                     </div>
+                  )}
+
+                  <div className="popover-wrap" ref={openBuyMenuId === item.id ? buyMenuRef : null}>
+                    <button
+                      type="button"
+                      className="btn-text"
+                      aria-expanded={openBuyMenuId === item.id}
+                      onClick={() => setOpenBuyMenuId((prev) => (prev === item.id ? null : item.id))}
+                    >
+                      Order
+                    </button>
+                    {openBuyMenuId === item.id && (
+                      <div className="popover-menu down" role="menu">
+                        <div className="popover-menu__header">Order from</div>
+                        {item.purchaseUrl && (
+                          <a
+                            href={item.purchaseUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="popover-menu__item"
+                            onClick={() => setOpenBuyMenuId(null)}
+                          >
+                            Saved link
+                          </a>
+                        )}
+                        {SUPPLIERS.map((s) => (
+                          <a
+                            key={s.name}
+                            href={getSearchUrl(item, s)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="popover-menu__item"
+                            onClick={() => setOpenBuyMenuId(null)}
+                          >
+                            {s.name}
+                          </a>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   {activeTab === 'wishlist' && (
                     <button
-                      className="action-btn got-it"
+                      type="button"
+                      className="btn-text"
+                      style={{ color: 'var(--viridian)', fontWeight: 500 }}
                       onClick={() => moveToInventory(item)}
-                      title="Got it! Move to inventory"
                     >
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '4px' }}>
-                        <path d="M20 6L9 17l-5-5" />
-                      </svg>
-                      Got it!
+                      Purchased
                     </button>
                   )}
 
-                  <button
-                    className="action-btn edit"
-                    onClick={() => openEditModal(item)}
-                    title="Edit"
-                  >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" />
-                      <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" />
-                    </svg>
-                  </button>
-
-                  <button
-                    className="action-btn remove"
-                    onClick={() => removeItem(item.id)}
-                    title="Remove"
-                  >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <line x1="18" y1="6" x2="6" y2="18" />
-                      <line x1="6" y1="6" x2="18" y2="18" />
-                    </svg>
-                  </button>
+                  <button type="button" className="btn-text" onClick={() => openEditModal(item)}>Edit</button>
+                  <button type="button" className="btn-text danger" onClick={() => setDeletingItem(item)}>Delete</button>
                 </div>
-              </div>
-            )
-          })
-        )}
-      </div>
-
-      {/* Category Stats Summary */}
-      {currentList.length > 0 && (
-        <div className="category-summary">
-          {CATEGORIES.map(cat => {
-            const items = currentList.filter(i => i.category === cat.key)
-            if (items.length === 0) return null
-            const value = items.reduce((sum, i) => sum + ((i.price || 0) * (i.quantity || 1)), 0)
-            return (
-              <div key={cat.key} className="category-stat">
-                <div className="category-stat-icon">{cat.icon}</div>
-                <div className="category-stat-count">{items.length}</div>
-                <div className="category-stat-label">{cat.label}</div>
-                {activeTab === 'inventory' && value > 0 && (
-                  <div className="category-stat-value">{formatCurrency(value)}</div>
-                )}
               </div>
             )
           })}
         </div>
       )}
 
-      {/* Add/Edit Modal */}
-      {showAddModal && (
-        <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && setShowAddModal(false)}>
-          <div className="modal material-modal">
+      {showModal && (
+        <div
+          className="modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => e.target === e.currentTarget && !isSaving && setShowModal(false)}
+        >
+          <div className="modal modal-wide">
             <header className="modal-header">
               <h2 className="modal-title">
-                {editingItem ? 'Edit Item' : `Add to ${activeTab === 'inventory' ? 'Inventory' : 'Wishlist'}`}
+                {editingItem ? 'Edit material' : activeTab === 'wishlist' ? 'Add to wishlist' : 'Add supply'}
               </h2>
-              <button className="modal-close" onClick={() => setShowAddModal(false)}>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <line x1="18" y1="6" x2="6" y2="18" />
-                  <line x1="6" y1="6" x2="18" y2="18" />
-                </svg>
+              <button type="button" className="modal-close" onClick={() => setShowModal(false)} disabled={isSaving} aria-label="Close">
+                <X size={16} />
               </button>
             </header>
 
-            <form onSubmit={handleSaveItem}>
+            <form onSubmit={handleSave}>
               <div className="form-row">
-                <div className="form-group flex-2">
-                  <label className="form-label">Item Name *</label>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="mat-name">Item name</label>
                   <input
-                    type="text"
+                    id="mat-name"
                     className="form-input"
                     value={formData.name}
-                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                    placeholder="e.g., Cadmium Yellow Medium"
+                    onChange={(e) => setFormData((p) => ({ ...p, name: e.target.value }))}
+                    placeholder="e.g., Ultramarine Blue"
                     required
                     autoFocus
                   />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Category</label>
+                  <label className="form-label" htmlFor="mat-cat">Category</label>
                   <select
+                    id="mat-cat"
                     className="form-select"
                     value={formData.category}
-                    onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                    onChange={(e) => setFormData((p) => ({ ...p, category: e.target.value }))}
                   >
-                    {CATEGORIES.map(cat => (
-                      <option key={cat.key} value={cat.key}>
-                        {cat.icon} {cat.label}
-                      </option>
+                    {CATEGORIES.map((c) => (
+                      <option key={c.key} value={c.key}>{c.label}</option>
                     ))}
                   </select>
                 </div>
               </div>
 
-              <div className="form-row">
+              <div className="form-row-3">
                 <div className="form-group">
-                  <label className="form-label">Brand</label>
+                  <label className="form-label" htmlFor="mat-brand">Brand</label>
                   <select
+                    id="mat-brand"
                     className="form-select"
                     value={formData.brand}
-                    onChange={(e) => setFormData({ ...formData, brand: e.target.value })}
+                    onChange={(e) => setFormData((p) => ({ ...p, brand: e.target.value }))}
                   >
-                    <option value="">Select brand...</option>
-                    {PAINT_BRANDS.map(brand => (
-                      <option key={brand} value={brand}>{brand}</option>
+                    <option value="">Select brand</option>
+                    {PAINT_BRANDS.map((b) => (
+                      <option key={b} value={b}>{b}</option>
                     ))}
                   </select>
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Color Name</label>
+                  <label className="form-label" htmlFor="mat-color">
+                    Pigment / color{' '}
+                    {previewSwatch && (
+                      <span className="pigment-swatch" style={{ backgroundColor: previewSwatch, marginLeft: 4 }} />
+                    )}
+                  </label>
                   <input
-                    type="text"
+                    id="mat-color"
                     className="form-input"
                     value={formData.colorCode}
-                    onChange={(e) => setFormData({ ...formData, colorCode: e.target.value })}
-                    placeholder="e.g., Cadmium Red, Ultramarine Blue"
+                    onChange={(e) => setFormData((p) => ({ ...p, colorCode: e.target.value }))}
+                    placeholder="e.g., Cadmium Red or #D12622"
                   />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Size</label>
+                  <label className="form-label" htmlFor="mat-size">Size / unit</label>
                   <input
-                    type="text"
+                    id="mat-size"
                     className="form-input"
                     value={formData.size}
-                    onChange={(e) => setFormData({ ...formData, size: e.target.value })}
+                    onChange={(e) => setFormData((p) => ({ ...p, size: e.target.value }))}
                     placeholder="e.g., 37ml, 16oz"
                   />
                 </div>
               </div>
 
-              {activeTab === 'inventory' && (
+              {activeTab === 'inventory' && !editingItem?.isWishlist && (
                 <div className="form-row">
                   <div className="form-group">
-                    <label className="form-label">Quantity</label>
+                    <label className="form-label" htmlFor="mat-qty">Quantity</label>
                     <input
+                      id="mat-qty"
                       type="number"
+                      min="0"
                       className="form-input"
                       value={formData.quantity}
-                      onChange={(e) => setFormData({ ...formData, quantity: e.target.value })}
-                      min="0"
+                      onChange={(e) => setFormData((p) => ({ ...p, quantity: e.target.value }))}
                     />
                   </div>
                   <div className="form-group">
-                    <label className="form-label">Low Stock Alert At</label>
+                    <label className="form-label" htmlFor="mat-min">Low stock alert at</label>
                     <input
+                      id="mat-min"
                       type="number"
+                      min="0"
                       className="form-input"
                       value={formData.lowStockThreshold}
-                      onChange={(e) => setFormData({ ...formData, lowStockThreshold: e.target.value })}
-                      min="0"
+                      onChange={(e) => setFormData((p) => ({ ...p, lowStockThreshold: e.target.value }))}
                     />
                   </div>
                 </div>
               )}
 
-              <div className="form-section-title">Expense Tracking</div>
+              <div className="form-section-title">Cost & sourcing</div>
               <div className="form-row">
                 <div className="form-group">
-                  <label className="form-label">Cost per Unit ($)</label>
+                  <label className="form-label" htmlFor="mat-cost">Unit price ($)</label>
                   <input
+                    id="mat-cost"
                     type="number"
-                    className="form-input"
-                    value={formData.cost}
-                    onChange={(e) => setFormData({ ...formData, cost: e.target.value })}
-                    placeholder="0.00"
                     min="0"
                     step="0.01"
+                    className="form-input"
+                    placeholder="0.00"
+                    value={formData.cost}
+                    onChange={(e) => setFormData((p) => ({ ...p, cost: e.target.value }))}
                   />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Purchase Date</label>
+                  <label className="form-label" htmlFor="mat-date">Purchase date</label>
                   <input
+                    id="mat-date"
                     type="date"
                     className="form-input"
                     value={formData.purchaseDate}
-                    onChange={(e) => setFormData({ ...formData, purchaseDate: e.target.value })}
+                    onChange={(e) => setFormData((p) => ({ ...p, purchaseDate: e.target.value }))}
                   />
                 </div>
               </div>
 
               <div className="form-group">
-                <label className="form-label">Purchase Link</label>
+                <label className="form-label" htmlFor="mat-url">Saved purchase URL</label>
                 <input
+                  id="mat-url"
                   type="url"
                   className="form-input"
-                  value={formData.purchaseLink}
-                  onChange={(e) => setFormData({ ...formData, purchaseLink: e.target.value })}
                   placeholder="https://..."
+                  value={formData.purchaseLink}
+                  onChange={(e) => setFormData((p) => ({ ...p, purchaseLink: e.target.value }))}
                 />
               </div>
 
               <div className="form-group">
-                <label className="form-label">Notes</label>
+                <label className="form-label" htmlFor="mat-notes">Notes</label>
                 <textarea
+                  id="mat-notes"
                   className="form-textarea"
+                  rows={2}
                   value={formData.notes}
-                  onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-                  placeholder="Any additional notes..."
-                  rows="2"
+                  onChange={(e) => setFormData((p) => ({ ...p, notes: e.target.value }))}
                 />
               </div>
 
               <div className="form-actions">
-                <button type="button" className="action-btn" onClick={() => setShowAddModal(false)} disabled={isSaving}>
-                  Cancel
-                </button>
-                <button type="submit" className="action-btn primary" disabled={isSaving}>
-                  {isSaving ? 'Saving...' : (editingItem ? 'Save Changes' : 'Add Item')}
+                <button type="button" className="btn" onClick={() => setShowModal(false)} disabled={isSaving}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={isSaving}>
+                  {isSaving ? 'Saving...' : editingItem ? 'Save changes' : 'Add item'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(deletingItem)}
+        title={`Remove "${deletingItem?.name || 'item'}"?`}
+        message="This permanently removes the supply from your studio list."
+        confirmLabel="Remove"
+        destructive
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setDeletingItem(null)}
+      />
     </div>
   )
 }

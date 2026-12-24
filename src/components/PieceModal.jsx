@@ -1,54 +1,102 @@
 import { useState, useEffect, useRef } from 'react'
+import { X, Plus, ImagePlus } from 'lucide-react'
 
 const PIECE_TYPES = [
-  { value: 'commission', label: 'Commission' },
-  { value: 'gallery', label: 'Gallery Piece' },
+  { value: 'commission', label: 'Commission', dotClass: 'urgent' },
+  { value: 'gallery', label: 'Gallery piece', dotClass: 'not-started' },
+  { value: 'exploration', label: 'Exploration', dotClass: 'in-progress' },
 ]
 
 const STATUS_OPTIONS = [
-  { value: 'not-started', label: 'Not Started' },
-  { value: 'in-progress', label: 'In Progress' },
+  { value: 'not-started', label: 'Not started' },
+  { value: 'in-progress', label: 'In progress' },
   { value: 'completed', label: 'Completed' },
 ]
 
-function PieceModal({ piece, onSave, onClose }) {
+function PieceModal({ piece, onSave, onClose, isSaving = false }) {
   const [formData, setFormData] = useState({
     title: '',
+    medium: '',
+    dimensions: '',
     deadline: '',
     status: 'not-started',
     type: 'gallery',
     notes: [],
-    images: [],
   })
   const [noteInputs, setNoteInputs] = useState([''])
   const [imageInputs, setImageInputs] = useState([])
+  const [isDragging, setIsDragging] = useState(false)
   const fileInputRef = useRef(null)
+  const createdUrlsRef = useRef([])
 
   useEffect(() => {
     if (piece) {
       setFormData({
         title: piece.title || '',
+        medium: piece.medium || '',
+        dimensions: piece.dimensions || '',
         deadline: piece.deadline || '',
         status: piece.status || 'not-started',
         type: piece.type || 'gallery',
         notes: piece.notes || [],
-        images: piece.images || [],
       })
-      setNoteInputs(piece.notes?.length > 0 ? piece.notes.map(n => n.text) : [''])
+      setNoteInputs(piece.notes?.length > 0 ? piece.notes.map((n) => n.text) : [''])
       setImageInputs(piece.images || [])
     }
   }, [piece])
 
+  useEffect(() => {
+    return () => {
+      createdUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
+      createdUrlsRef.current = []
+    }
+  }, [])
+
+  useEffect(() => {
+    const handleEscape = (e) => {
+      if (e.key === 'Escape' && !isSaving) onClose()
+    }
+    window.addEventListener('keydown', handleEscape)
+    return () => window.removeEventListener('keydown', handleEscape)
+  }, [onClose, isSaving])
+
+  const appendFiles = (fileList) => {
+    const files = Array.from(fileList || []).filter((f) => f.type.startsWith('image/'))
+    if (files.length === 0) return
+    const next = files.map((file) => {
+      const url = URL.createObjectURL(file)
+      createdUrlsRef.current.push(url)
+      return {
+        id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+        file,
+        url,
+        caption: '',
+        createdAt: new Date().toISOString(),
+        isNew: true,
+      }
+    })
+    setImageInputs((prev) => [...prev, ...next])
+  }
+
+  const handleRemoveImage = (img) => {
+    if (img.isNew && img.url) {
+      URL.revokeObjectURL(img.url)
+    }
+    setImageInputs((prev) => prev.filter((item) => item.id !== img.id))
+  }
+
   const handleSubmit = (e) => {
     e.preventDefault()
+    if (!formData.title.trim()) return
+
     const notes = noteInputs
-      .filter(text => text.trim())
-      .map((text, i) => {
-        const existingNote = formData.notes[i]
-        return existingNote
-          ? { ...existingNote, text }
-          : { id: `note-${Date.now()}-${i}`, text, createdAt: new Date().toISOString() }
-      })
+      .map((text, i) => ({ text: text.trim(), existing: formData.notes[i] }))
+      .filter((entry) => entry.text.length > 0)
+      .map((entry, i) =>
+        entry.existing
+          ? { ...entry.existing, text: entry.text }
+          : { id: `new-note-${Date.now()}-${i}`, text: entry.text, createdAt: new Date().toISOString() }
+      )
 
     onSave({
       ...formData,
@@ -57,105 +105,106 @@ function PieceModal({ piece, onSave, onClose }) {
     })
   }
 
-  const handleImageUpload = (e) => {
-    const files = Array.from(e.target.files)
-    files.forEach(file => {
-      // Create a preview URL for display
-      const previewUrl = URL.createObjectURL(file)
-      const newImage = {
-        id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
-        file, // Store the actual File object for upload
-        url: previewUrl, // Preview URL for display
-        caption: '',
-        createdAt: new Date().toISOString(),
-        isNew: true, // Flag to indicate this needs to be uploaded
-      }
-      setImageInputs(prev => [...prev, newImage])
-    })
-    e.target.value = ''
-  }
-
-  const handleRemoveImage = (imageId) => {
-    setImageInputs(prev => prev.filter(img => img.id !== imageId))
-  }
-
-  const handleAddNoteInput = () => {
-    setNoteInputs(prev => [...prev, ''])
-  }
-
-  const handleNoteChange = (index, value) => {
-    setNoteInputs(prev => prev.map((note, i) => i === index ? value : note))
-  }
-
-  const handleRemoveNote = (index) => {
-    setNoteInputs(prev => prev.filter((_, i) => i !== index))
-  }
-
-  // Close on escape
-  useEffect(() => {
-    const handleEscape = (e) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', handleEscape)
-    return () => window.removeEventListener('keydown', handleEscape)
-  }, [onClose])
-
   return (
-    <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <div
+      className="modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="piece-modal-title"
+      onClick={(e) => e.target === e.currentTarget && !isSaving && onClose()}
+    >
       <div className="modal">
         <header className="modal-header">
-          <h2 className="modal-title">{piece ? 'Edit Piece' : 'New Piece'}</h2>
-          <button className="modal-close" onClick={onClose}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
+          <h2 className="modal-title" id="piece-modal-title">
+            {piece ? 'Edit piece' : 'New work in progress'}
+          </h2>
+          <button type="button" className="modal-close" onClick={onClose} disabled={isSaving} aria-label="Close">
+            <X size={18} />
           </button>
         </header>
 
         <form onSubmit={handleSubmit}>
           <div className="form-group">
-            <label className="form-label" htmlFor="title">Title</label>
+            <label className="form-label" htmlFor="piece-title">Title</label>
             <input
+              id="piece-title"
               type="text"
-              id="title"
               className="form-input"
               value={formData.title}
-              onChange={(e) => setFormData(prev => ({ ...prev, title: e.target.value }))}
-              placeholder="Name of your piece"
+              onChange={(e) => setFormData((prev) => ({ ...prev, title: e.target.value }))}
+              placeholder="e.g., Harbor Study IV"
               required
               autoFocus
             />
           </div>
 
-          <div className="form-group">
-            <label className="form-label" htmlFor="deadline">Deadline</label>
-            <input
-              type="date"
-              id="deadline"
-              className="form-input"
-              value={formData.deadline}
-              onChange={(e) => setFormData(prev => ({ ...prev, deadline: e.target.value }))}
-            />
+          <div className="form-row">
+            <div className="form-group">
+              <label className="form-label" htmlFor="piece-medium">Medium</label>
+              <input
+                id="piece-medium"
+                type="text"
+                className="form-input"
+                value={formData.medium}
+                onChange={(e) => setFormData((prev) => ({ ...prev, medium: e.target.value }))}
+                placeholder="e.g., Oil on linen"
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="piece-dimensions">Dimensions</label>
+              <input
+                id="piece-dimensions"
+                type="text"
+                className="form-input"
+                value={formData.dimensions}
+                onChange={(e) => setFormData((prev) => ({ ...prev, dimensions: e.target.value }))}
+                placeholder="e.g., 36 × 48 in"
+              />
+            </div>
+          </div>
+
+          <div className="form-row">
+            <div className="form-group">
+              <label className="form-label" htmlFor="piece-status">Status</label>
+              <select
+                id="piece-status"
+                className="form-select"
+                value={formData.status}
+                onChange={(e) => setFormData((prev) => ({ ...prev, status: e.target.value }))}
+              >
+                {STATUS_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="piece-deadline">Deadline</label>
+              <input
+                id="piece-deadline"
+                type="date"
+                className="form-input"
+                value={formData.deadline}
+                onChange={(e) => setFormData((prev) => ({ ...prev, deadline: e.target.value }))}
+              />
+            </div>
           </div>
 
           <div className="form-group">
             <label className="form-label">Type</label>
-            <div className="tag-options">
-              {PIECE_TYPES.map(type => (
+            <div className="type-picker">
+              {PIECE_TYPES.map((type) => (
                 <label
                   key={type.value}
-                  className={`tag-option ${formData.type === type.value ? 'selected' : ''}`}
-                  data-tag={type.value}
+                  className={`type-picker__option ${formData.type === type.value ? 'selected' : ''}`}
                 >
                   <input
                     type="radio"
                     name="type"
                     value={type.value}
                     checked={formData.type === type.value}
-                    onChange={(e) => setFormData(prev => ({ ...prev, type: e.target.value }))}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, type: e.target.value }))}
                   />
-                  <span className="tag-dot"></span>
+                  <span className={`status-dot ${type.dotClass}`} />
                   <span>{type.label}</span>
                 </label>
               ))}
@@ -163,102 +212,99 @@ function PieceModal({ piece, onSave, onClose }) {
           </div>
 
           <div className="form-group">
-            <label className="form-label" htmlFor="status">Status</label>
-            <select
-              id="status"
-              className="form-select"
-              value={formData.status}
-              onChange={(e) => setFormData(prev => ({ ...prev, status: e.target.value }))}
+            <label className="form-label">Studio notes</label>
+            {noteInputs.map((note, index) => (
+              <div key={index} className="note-input-row">
+                <input
+                  type="text"
+                  className="form-input"
+                  value={note}
+                  onChange={(e) =>
+                    setNoteInputs((prev) => prev.map((n, i) => (i === index ? e.target.value : n)))
+                  }
+                  placeholder="Color mix, framing note, client request..."
+                />
+                {noteInputs.length > 1 && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon btn-sm"
+                    onClick={() => setNoteInputs((prev) => prev.filter((_, i) => i !== index))}
+                    aria-label="Remove note"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+            ))}
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ alignSelf: 'flex-start' }}
+              onClick={() => setNoteInputs((prev) => [...prev, ''])}
             >
-              {STATUS_OPTIONS.map(opt => (
-                <option key={opt.value} value={opt.value}>{opt.label}</option>
-              ))}
-            </select>
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Notes</label>
-            <div className="notes-list">
-              {noteInputs.map((note, index) => (
-                <div key={index} className="note-input-row">
-                  <input
-                    type="text"
-                    className="form-input"
-                    value={note}
-                    onChange={(e) => handleNoteChange(index, e.target.value)}
-                    placeholder="Add a note..."
-                  />
-                  {noteInputs.length > 1 && (
-                    <button
-                      type="button"
-                      className="note-remove-btn"
-                      onClick={() => handleRemoveNote(index)}
-                    >
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <line x1="18" y1="6" x2="6" y2="18" />
-                        <line x1="6" y1="6" x2="18" y2="18" />
-                      </svg>
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-            <button type="button" className="add-note-btn" onClick={handleAddNoteInput}>
-              + Add Another Note
+              <Plus size={14} />
+              Add note
             </button>
           </div>
 
           <div className="form-group">
-            <label className="form-label">Progress Images</label>
-            <div className="image-upload-area">
-              {imageInputs.length > 0 && (
-                <div className="image-preview-grid">
-                  {imageInputs.map((img) => (
-                    <div key={img.id} className="image-preview-item">
-                      <img src={img.url} alt="Progress" />
+            <label className="form-label">Progress photos</label>
+            {imageInputs.length > 0 && (
+              <div className="preview-grid">
+                {imageInputs.map((img) => (
+                  <div key={img.id} className="preview-item">
+                    <img src={img.url} alt="Progress preview" />
+                    {img.isNew && (
                       <button
                         type="button"
-                        className="image-remove-btn"
-                        onClick={() => handleRemoveImage(img.id)}
+                        className="preview-item__remove"
+                        onClick={() => handleRemoveImage(img)}
+                        aria-label="Remove photo"
                       >
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <line x1="18" y1="6" x2="6" y2="18" />
-                          <line x1="6" y1="6" x2="18" y2="18" />
-                        </svg>
+                        <X size={12} />
                       </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-              <div
-                className="image-upload-dropzone"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                  <rect x="3" y="3" width="18" height="18" rx="2" />
-                  <circle cx="8.5" cy="8.5" r="1.5" />
-                  <path d="M21 15l-5-5L5 21" />
-                </svg>
-                <span>Click to add progress photos</span>
-                <span className="image-upload-hint">Document your creative journey</span>
+                    )}
+                  </div>
+                ))}
               </div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                multiple
-                onChange={handleImageUpload}
-                style={{ display: 'none' }}
-              />
+            )}
+            <div
+              className={`dropzone ${isDragging ? 'dragging' : ''}`}
+              onClick={() => fileInputRef.current?.click()}
+              onDragOver={(e) => {
+                e.preventDefault()
+                setIsDragging(true)
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault()
+                setIsDragging(false)
+                appendFiles(e.dataTransfer.files)
+              }}
+            >
+              <ImagePlus size={20} />
+              <span className="dropzone__title">Drop progress photos or click to browse</span>
+              <span className="dropzone__hint">Uploaded securely to studio storage</span>
             </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={(e) => {
+                appendFiles(e.target.files)
+                e.target.value = ''
+              }}
+              style={{ display: 'none' }}
+            />
           </div>
 
           <div className="form-actions">
-            <button type="button" className="action-btn" onClick={onClose}>
+            <button type="button" className="btn" onClick={onClose} disabled={isSaving}>
               Cancel
             </button>
-            <button type="submit" className="action-btn primary">
-              {piece ? 'Save Changes' : 'Create Piece'}
+            <button type="submit" className="btn btn-primary" disabled={isSaving}>
+              {isSaving ? 'Saving...' : piece ? 'Save changes' : 'Create piece'}
             </button>
           </div>
         </form>
