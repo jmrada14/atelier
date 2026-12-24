@@ -1,30 +1,29 @@
-import { createContext, useContext, useMemo } from 'react'
+import { createContext, useContext, useMemo, useCallback } from 'react'
 import { useQuery, useMutation } from 'convex/react'
 import { api } from '../../convex/_generated/api'
 import { useAuth } from './AuthContext'
+import { daysSince } from '../utils/dateUtils'
 
 const CollectorContext = createContext(null)
 
 export function CollectorProvider({ children }) {
   const { sessionToken } = useAuth()
 
-  // Convex queries
   const collectors = useQuery(
     api.collectors.list,
-    sessionToken ? { sessionToken } : "skip"
+    sessionToken ? { sessionToken } : 'skip'
   ) || []
 
   const reminders = useQuery(
     api.reminders.list,
-    sessionToken ? { sessionToken } : "skip"
+    sessionToken ? { sessionToken } : 'skip'
   ) || []
 
   const newsletters = useQuery(
     api.newsletters.list,
-    sessionToken ? { sessionToken } : "skip"
+    sessionToken ? { sessionToken } : 'skip'
   ) || []
 
-  // Convex mutations
   const createCollector = useMutation(api.collectors.create)
   const updateCollectorMutation = useMutation(api.collectors.update)
   const removeCollector = useMutation(api.collectors.remove)
@@ -37,141 +36,103 @@ export function CollectorProvider({ children }) {
 
   const saveNewsletterMutation = useMutation(api.newsletters.save)
   const removeNewsletter = useMutation(api.newsletters.remove)
+  const markNewsletterSentMutation = useMutation(api.newsletters.markSent)
 
-  const addCollector = async (collector) => {
-    try {
-      const result = await createCollector({
-        sessionToken,
-        name: collector.name,
-        email: collector.email,
-        phone: collector.phone,
-        category: collector.category,
-        notes: collector.notes,
-      })
-      return { id: result.id, ...collector }
-    } catch (error) {
-      console.error('Failed to add collector:', error)
-      throw error
-    }
-  }
-
-  const updateCollector = async (id, updates) => {
-    try {
-      await updateCollectorMutation({
-        sessionToken,
-        id,
-        ...updates,
-      })
-    } catch (error) {
-      console.error('Failed to update collector:', error)
-      throw error
-    }
-  }
-
-  const deleteCollector = async (id) => {
-    try {
-      await removeCollector({ sessionToken, id })
-    } catch (error) {
-      console.error('Failed to delete collector:', error)
-      throw error
-    }
-  }
-
-  const markContacted = async (id) => {
-    try {
-      await markContactedMutation({ sessionToken, id })
-    } catch (error) {
-      console.error('Failed to mark contacted:', error)
-      throw error
-    }
-  }
-
-  const addReminder = async (reminder) => {
-    try {
-      const result = await createReminder({
-        sessionToken,
-        title: reminder.title,
-        description: reminder.description,
-        dueDate: reminder.dueDate,
-        collectorIds: reminder.collectorIds,
-      })
-      return { id: result.id, ...reminder }
-    } catch (error) {
-      console.error('Failed to add reminder:', error)
-      throw error
-    }
-  }
-
-  const updateReminder = async (id, updates) => {
-    try {
-      await updateReminderMutation({
-        sessionToken,
-        id,
-        ...updates,
-      })
-    } catch (error) {
-      console.error('Failed to update reminder:', error)
-      throw error
-    }
-  }
-
-  const deleteReminder = async (id) => {
-    try {
-      await removeReminder({ sessionToken, id })
-    } catch (error) {
-      console.error('Failed to delete reminder:', error)
-      throw error
-    }
-  }
-
-  const completeReminder = async (id) => {
-    try {
-      await completeReminderMutation({ sessionToken, id })
-    } catch (error) {
-      console.error('Failed to complete reminder:', error)
-      throw error
-    }
-  }
-
-  const saveNewsletter = async (newsletter) => {
-    try {
-      const result = await saveNewsletterMutation({
-        sessionToken,
-        id: newsletter.id,
-        subject: newsletter.subject,
-        body: newsletter.body,
-        recipientIds: newsletter.recipientIds,
-      })
-      return { id: result.id, ...newsletter }
-    } catch (error) {
-      console.error('Failed to save newsletter:', error)
-      throw error
-    }
-  }
-
-  const deleteNewsletter = async (id) => {
-    try {
-      await removeNewsletter({ sessionToken, id })
-    } catch (error) {
-      console.error('Failed to delete newsletter:', error)
-      throw error
-    }
-  }
-
-  const getDueReminders = () => {
-    const now = new Date()
-    return reminders.filter(r => !r.completed && new Date(r.dueDate) <= now)
-  }
-
-  const getCollectorsDueForContact = (daysSinceLastContact = 90) => {
-    const threshold = new Date()
-    threshold.setDate(threshold.getDate() - daysSinceLastContact)
-
-    return collectors.filter(c => {
-      if (!c.lastContactedAt) return true
-      return new Date(c.lastContactedAt) < threshold
+  const addCollector = useCallback(async (collector) => {
+    const result = await createCollector({
+      sessionToken,
+      name: collector.name.trim(),
+      email: collector.email?.trim() || undefined,
+      phone: collector.phone?.trim() || undefined,
+      category: collector.category || 'collector',
+      company: collector.company?.trim() || undefined,
+      location: collector.location?.trim() || undefined,
+      website: collector.website?.trim() || undefined,
+      instagram: collector.instagram?.trim() || undefined,
+      notes: collector.notes?.trim() || undefined,
     })
-  }
+    return { id: result.id, ...collector }
+  }, [createCollector, sessionToken])
+
+  const updateCollector = useCallback(async (id, updates) => {
+    await updateCollectorMutation({
+      sessionToken,
+      id,
+      ...(updates.name !== undefined && { name: updates.name.trim() }),
+      ...(updates.email !== undefined && { email: updates.email.trim() }),
+      ...(updates.phone !== undefined && { phone: updates.phone.trim() }),
+      ...(updates.category !== undefined && { category: updates.category }),
+      ...(updates.company !== undefined && { company: updates.company.trim() }),
+      ...(updates.location !== undefined && { location: updates.location.trim() }),
+      ...(updates.website !== undefined && { website: updates.website.trim() }),
+      ...(updates.instagram !== undefined && { instagram: updates.instagram.trim() }),
+      ...(updates.notes !== undefined && { notes: updates.notes.trim() }),
+      ...(updates.lastContactedAt !== undefined && { lastContactedAt: updates.lastContactedAt }),
+    })
+  }, [updateCollectorMutation, sessionToken])
+
+  const deleteCollector = useCallback(async (id) => {
+    await removeCollector({ sessionToken, id })
+  }, [removeCollector, sessionToken])
+
+  const markContacted = useCallback(async (id) => {
+    await markContactedMutation({ sessionToken, id })
+  }, [markContactedMutation, sessionToken])
+
+  const addReminder = useCallback(async (reminder) => {
+    const result = await createReminder({
+      sessionToken,
+      title: reminder.title.trim(),
+      description: reminder.description?.trim() || undefined,
+      dueDate: reminder.dueDate,
+      collectorIds: reminder.collectorIds || [],
+      recurring: reminder.recurring || 'none',
+    })
+    return { id: result.id, ...reminder }
+  }, [createReminder, sessionToken])
+
+  const updateReminder = useCallback(async (id, updates) => {
+    await updateReminderMutation({
+      sessionToken,
+      id,
+      ...updates,
+    })
+  }, [updateReminderMutation, sessionToken])
+
+  const deleteReminder = useCallback(async (id) => {
+    await removeReminder({ sessionToken, id })
+  }, [removeReminder, sessionToken])
+
+  const completeReminder = useCallback(async (id) => {
+    await completeReminderMutation({ sessionToken, id })
+  }, [completeReminderMutation, sessionToken])
+
+  const saveNewsletter = useCallback(async (newsletter) => {
+    const result = await saveNewsletterMutation({
+      sessionToken,
+      id: newsletter.id || undefined,
+      subject: newsletter.subject || '',
+      body: newsletter.body || '',
+      recipientIds: newsletter.recipientIds || [],
+    })
+    return { id: result.id, ...newsletter }
+  }, [saveNewsletterMutation, sessionToken])
+
+  const deleteNewsletter = useCallback(async (id) => {
+    await removeNewsletter({ sessionToken, id })
+  }, [removeNewsletter, sessionToken])
+
+  const markNewsletterSent = useCallback(async (id) => {
+    await markNewsletterSentMutation({ sessionToken, id })
+  }, [markNewsletterSentMutation, sessionToken])
+
+  const getCollectorsDueForContact = useCallback((daysThreshold = 90) => {
+    return collectors.filter((c) => {
+      if (!c.lastContactedAt) return true
+      const days = daysSince(c.lastContactedAt)
+      return days !== null && days > daysThreshold
+    })
+  }, [collectors])
 
   const value = useMemo(() => ({
     collectors,
@@ -187,9 +148,25 @@ export function CollectorProvider({ children }) {
     completeReminder,
     saveNewsletter,
     deleteNewsletter,
-    getDueReminders,
-    getCollectorsDueForContact
-  }), [collectors, reminders, newsletters, sessionToken])
+    markNewsletterSent,
+    getCollectorsDueForContact,
+  }), [
+    collectors,
+    reminders,
+    newsletters,
+    addCollector,
+    updateCollector,
+    deleteCollector,
+    markContacted,
+    addReminder,
+    updateReminder,
+    deleteReminder,
+    completeReminder,
+    saveNewsletter,
+    deleteNewsletter,
+    markNewsletterSent,
+    getCollectorsDueForContact,
+  ])
 
   return (
     <CollectorContext.Provider value={value}>

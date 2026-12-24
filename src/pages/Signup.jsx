@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { Eye, EyeOff } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 
 function Signup() {
@@ -7,6 +8,8 @@ function Signup() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
+  const [showConfirm, setShowConfirm] = useState(false)
   const [error, setError] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
 
@@ -17,25 +20,25 @@ function Signup() {
     e.preventDefault()
     setError('')
 
-    // Validation
+    if (!name.trim()) {
+      setError('Enter your name or studio name.')
+      return
+    }
+    if (!email.trim()) {
+      setError('Enter a valid email address.')
+      return
+    }
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters long.')
+      return
+    }
     if (password !== confirmPassword) {
-      setError('Passwords do not match')
-      return
-    }
-
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters')
-      return
-    }
-
-    if (name.trim().length < 1) {
-      setError('Name is required')
+      setError('Passwords do not match.')
       return
     }
 
     setIsSubmitting(true)
-
-    const result = await signup({ email, password, name })
+    const result = await signup({ email: email.trim(), password, name: name.trim() })
 
     if (result.success) {
       navigate('/', { replace: true })
@@ -46,34 +49,27 @@ function Signup() {
   }
 
   return (
-    <div className="auth-page">
-      <div className="auth-container">
-        <div className="auth-header">
-          <h1 className="auth-title">Create Your Studio</h1>
-          <p className="auth-subtitle">Join Atelier and manage your art practice</p>
-        </div>
+    <main className="auth-page">
+      <div className="auth-shell">
+        <span className="auth-wordmark">Atelier</span>
+        <h1 className="auth-title">Create your studio</h1>
 
-        <form onSubmit={handleSubmit} className="auth-form">
+        <form onSubmit={handleSubmit} noValidate>
           {error && (
-            <div className="auth-error">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="12" cy="12" r="10" />
-                <line x1="15" y1="9" x2="9" y2="15" />
-                <line x1="9" y1="9" x2="15" y2="15" />
-              </svg>
-              {error}
+            <div className="auth-error" role="alert">
+              <span>{error}</span>
             </div>
           )}
 
           <div className="form-group">
-            <label htmlFor="name" className="form-label">Your Name</label>
+            <label htmlFor="name" className="form-label">Name</label>
             <input
               type="text"
               id="name"
               className="form-input"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="How should we call you?"
+              placeholder="Artist or studio name"
               required
               autoComplete="name"
               disabled={isSubmitting}
@@ -88,7 +84,7 @@ function Signup() {
               className="form-input"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="your@email.com"
+              placeholder="you@studio.com"
               required
               autoComplete="email"
               disabled={isSubmitting}
@@ -97,51 +93,67 @@ function Signup() {
 
           <div className="form-group">
             <label htmlFor="password" className="form-label">Password</label>
-            <input
-              type="password"
-              id="password"
-              className="form-input"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 6 characters"
-              required
-              autoComplete="new-password"
-              disabled={isSubmitting}
-            />
+            <div className="password-field">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                id="password"
+                className="form-input"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="At least 8 characters"
+                required
+                autoComplete="new-password"
+                disabled={isSubmitting}
+              />
+              <button
+                type="button"
+                className="password-field__toggle"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
           </div>
 
           <div className="form-group">
-            <label htmlFor="confirmPassword" className="form-label">Confirm Password</label>
-            <input
-              type="password"
-              id="confirmPassword"
-              className="form-input"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder="Type your password again"
-              required
-              autoComplete="new-password"
-              disabled={isSubmitting}
-            />
+            <label htmlFor="confirmPassword" className="form-label">Confirm password</label>
+            <div className="password-field">
+              <input
+                type={showConfirm ? 'text' : 'password'}
+                id="confirmPassword"
+                className="form-input"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                required
+                autoComplete="new-password"
+                disabled={isSubmitting}
+              />
+              <button
+                type="button"
+                className="password-field__toggle"
+                onClick={() => setShowConfirm((prev) => !prev)}
+                aria-label={showConfirm ? 'Hide confirm password' : 'Show confirm password'}
+              >
+                {showConfirm ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
           </div>
 
           <button
             type="submit"
-            className="auth-submit-btn"
+            className="btn btn-primary btn-lg auth-submit"
             disabled={isSubmitting}
           >
-            {isSubmitting ? 'Creating account...' : 'Create Account'}
+            {isSubmitting ? 'Creating account...' : 'Create account'}
           </button>
         </form>
 
-        <div className="auth-footer">
-          <p>
-            Already have an account?{' '}
-            <Link to="/login" className="auth-link">Sign in</Link>
-          </p>
-        </div>
+        <p className="auth-footer">
+          Already registered? <Link to="/login">Sign in</Link>
+        </p>
       </div>
-    </div>
+    </main>
   )
 }
 

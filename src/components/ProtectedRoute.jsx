@@ -8,8 +8,8 @@ function ProtectedRoute({ children }) {
   if (isLoading) {
     return (
       <div className="auth-loading">
-        <div className="loading-spinner"></div>
-        <p>Loading your studio...</p>
+        <div className="loading-spinner" />
+        <p>Opening your studio...</p>
       </div>
     )
   }
